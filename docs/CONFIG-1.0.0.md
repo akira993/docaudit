@@ -270,9 +270,14 @@ must be nonempty. Invalid values are `config-invalid:report.path`. The date
 comes from the run ID. If the unsuffixed name is occupied, the engine tries
 suffixes `_02` through `_1000` in order. Publication never replaces an existing
 file and returns a receipt with relative path, SHA-256, and publication time. If every report name is
-occupied, the engine returns status 4 with `path-exhausted` and that run's
+occupied at the start of `audit`, the engine refuses to open a run with
+status 3 and `path-exhausted`. If report-name exhaustion is detected inside
+an open run, the engine returns status 4 with `path-exhausted` and that run's
 `runId`, leaving the run open. Move an older report to free a name, then
-resume that run.
+rerun the audit or resume the open run. At the start of `audit`, if the planned
+report directory or its closest existing parent lacks write or search
+permission, the refusal is `report-unwritable` (status 3). The check does
+not create a directory or try to write a file.
 
 Reports have fixed front matter fields `title`, `description`, `category`, plus
 `created`, `updated`, `version`, and `docaudit`, with sections Run, 対象,
@@ -447,7 +452,9 @@ matches the rendered SHA-256, resume reconstructs a receipt with
 `manifestHash`.
 
 `profileSelectionSource` in the plan and manifest is `explicit`, `classifier`,
-or `classifier-demoted`.
+or `classifier-demoted`. The report's Run section copies it to
+`- profileSelection: <explicit|classifier|classifier-demoted>` immediately
+after `- profile: <name>` when the source value is present.
 
 Optional `acceptBaseline` is a boolean; absent means false, and true is valid only with `mode: full`.
 
@@ -498,8 +505,10 @@ regular files outside the listed locations are recorded as
 contents. They count toward the 200,000-entry limit. The 4 GiB content limit
 counts the bytes read for hashing. The scan still hashes regular files in
 listed locations, tracked files, non-ignored untracked files, and all regular
-files when Git is unavailable. An ignored file rewritten with identical bytes
-can trigger `worktree-modified` when a recorded timestamp changes.
+files when Git is unavailable. Adding an ignored location to
+`worktree.tolerateChangesIn` therefore causes the snapshot to read all bytes
+of its regular files and count them toward the 4 GiB limit. An ignored file
+rewritten with identical bytes can trigger `worktree-modified` when a recorded timestamp changes.
 
 Within a listed location, a file that disappears during scanning is omitted
 from that snapshot. A file that cannot be read or changes while being read is
@@ -592,8 +601,13 @@ it appends `verdict-intent` before exclusively publishing `verdict.json`.
 Pre-gate undecided reasons `backend-unavailable`, `anchor-missing`, `impact-limit`,
 `snapshot-too-large`, `corpus-unreadable`, `git-failed`, and
 `worktree-too-large` do not publish a report or verdict. Gate-time undecided
-outcomes do publish a report. Scope calculation uses `corpus-unreadable:<path>`
-with the unreadable path. When `worktree.tolerateChangesIn` is non-empty,
+outcomes do publish a report. Starting with 2.2.0, `audit` refuses to open a
+run (status 3) when the initial checks find `backend-unavailable`,
+`anchor-missing`, `snapshot-too-large`, or a worktree over the 200,000-entry
+or 4 GiB limit. In-run checks still apply on `resume` and when a condition
+arises after the initial checks. The separate 64 MiB limit on
+`tree.before.json` still applies after a run opens. Scope calculation uses
+`corpus-unreadable:<path>` with the unreadable path. When `worktree.tolerateChangesIn` is non-empty,
 corpus validation can instead reject with that reason before opening a run
 (exit status 3). Report rendering shows the REFUSED reason and
 `refusedChecks`, or the undecided reason, under `## 判定`. After the verdict
@@ -642,6 +656,31 @@ overwrite a report. A `tmp-conflict` is recorded as undecided
 | `checks` | built-in findings from across the corpus, or an empty list when `projectLayer` is false |
 | `projectChecksSkipped` | number of configured project checks left unrun when `projectLayer` is true, otherwise 0 |
 | `warnings` | warnings from the scope calculation |
+| `entry` | list of objects with `reason` and a one-sentence `detail` for the four conditions below, or `[]` |
+| `ignoredNotTolerated` | sorted list of eligible Git-ignored paths outside `worktree.tolerateChangesIn`, or `[]` |
+
+`entry` lists these four conditions:
+
+1. `worktree-too-large`.
+2. Problems reading the audit state that would not already cause `precheck` to exit 3.
+3. Problems with the planned report location, including `report-unwritable`.
+4. `run-open` when an earlier run's recorded state is other than `closed`.
+   The detail gives its recorded state and run ID, without deciding whether
+   it is running or interrupted.
+
+Built-in findings remain in `checks`. `precheck` does not check backend
+availability. Existing refusals such as `snapshot-too-large`, incremental
+`anchor-missing`, `history-corrupt`, and invalid arguments retain their exit
+status and result format.
+
+`ignoredNotTolerated` contains only paths present at the initial check.
+Locations ineligible for `worktree.tolerateChangesIn` and paths inside excluded
+directories are omitted. A listed directory ends in `/` and stands for its
+contents. These paths do not block an audit. The last JSON line from `audit`
+includes this field only when the list is nonempty, including with
+`choose-backend` and refusals. The field is absent if `audit` stops before
+starting the initial checks, if it skips those checks because of the previous
+run's record (`run-open.json`), or on `resume`.
 
 It runs no configured `projectChecks`, opens no run, takes no run lock,
 writes no repository or audit state, and invokes no model or external backend
@@ -668,7 +707,43 @@ argument (such as the resume run ID or an option value), or an extra argument:
 Status 3 means refusal before
 opening a run or before starting a resume;
 its `nextAction` is `abort`, `runId` and `outcome` are null, and `reason`
-identifies the refusal. The selected or default profile is checked against
+identifies the refusal. The initial `audit` checks added in 2.2.0 leave no new
+run directory, history line, change to `run-open.json`, or report. Before 2.2.0
+the corresponding conditions could produce status 0 with `undecided`, status
+4 after opening a run, or `NEEDS_FIX` after verification.
+
+If multiple initial checks fail, `audit` returns the first reason in this order:
+
+1. Scope calculation: reading `history.jsonl`, then `snapshot-too-large`,
+   then reading the selected profile's anchor for an incremental audit
+   (`history-corrupt` or `anchor-missing`).
+2. `backend-unavailable`. With `--ask-backend`, no selectable backend remains.
+3. Report location, using the report path planner's existing reason (such
+   as `path-exhausted`, `not-directory`, `symlink-component`, `not-regular`,
+   or `outside-repo`), or `report-unwritable` if the planned location fails
+   the access check.
+4. Invalid `anchors/` directory for `--full`. Incremental audits report this
+   as `history-corrupt` in step 1. Full audits ignore malformed anchor files
+   during scope calculation. Only the selected profile's anchor file is checked
+   for incremental audits.
+5. `worktree-too-large`.
+6. `precheck-blocking`. Only plans with `L-PROJECT` can return it, so
+   `focused` cannot. The result includes `checks` with just the findings
+   marked `blocking: true` (broken links). The initial link checks in `audit`
+   and `precheck` accept a missing target only if it is `.claude/state/`,
+   `.claude/state/docaudit/`, its `anchors/` or `runs/` directory, its `lease`,
+   `lease.json`, `mutex`, or `run-open.json` file, or the report directory or one
+   of its parent directories. WARN and configured `projectChecks` do not
+   trigger this refusal.
+
+Existing audit state read failures keep their original reason, including
+`history-corrupt`, `not-regular`, `symlink-component`, `not-directory`,
+`OSError`, and `PermissionError`. If an earlier run is recorded as open,
+`audit` defers to the existing open-run checks. `resume` skips the initial
+checks. `audit --no-precheck` skips only the initial built-in project checks.
+It leaves the checks inside the run in place and is accepted only by `audit`.
+
+The selected or default profile is checked against
 `enabledLayers` before the run opens and refused with
 `capability-missing:<layer>` if a layer is missing. Argument refusals
 include `backend-invalid` for a `--backend` value other than `agy`,
@@ -680,7 +755,7 @@ include `backend-invalid` for a `--backend` value other than `agy`,
 `update check --hook`, which exits 0 without output on such a platform. A missing `fcntl.F_GETPATH` returns `io-unsupported-platform` with a null
 `runId`: status 3 for `audit` and `resume`, but status 4 for `migrate` that
 reaches writes (simulated on macOS by removing `fcntl.F_GETPATH`; not run on a
-Linux machine). With `--ask-backend`, no `--backend`, and at least two usable backends, `audit` returns the `choose-backend` question first with status 0. Resume refusals before the transition to running
+Linux machine). With `--ask-backend`, no `--backend`, and at least two usable backends, `audit` returns the `choose-backend` question with status 0 after the initial checks pass. Resume refusals before the transition to running
 include `run-not-found`, `run-closed`, `resume-in-progress`, and `mutex-timeout`;
 a timeout while opening a run also returns 3 with a null `runId`. For
 engine-handled interruptions after a run opens or a resume starts, status 4
@@ -730,8 +805,8 @@ awaiting state.
 
 With `--ask-backend`, no `--backend`, and at least two usable backends, the
 engine opens no run, exits with status 0, and prints the backend question
-after configuration loading, worktree tolerance validation, and profile
-resolution succeed. Argument inconsistencies (`accept-baseline-requires-full`,
+after configuration loading, worktree tolerance validation, profile
+resolution, and the initial audit checks succeed. Argument inconsistencies (`accept-baseline-requires-full`,
 `backend-invalid`, and `fast-requires-codex`) are rejected before configuration
 loading. Those refusals and refusals in the checks above return status 3 before
 the question:
@@ -748,8 +823,9 @@ and `--ask-backend`, or with only one usable backend, the engine takes the
 first usable backend in the order Codex (`codex:gpt-6.1-sol`), agy
 (`agy:gemini-4-hydrogen-medium`), Claude Code agents
 (`workflow:claude-sonnet-5-5`). With
-`--backend`, only the named backend is considered, and one that is not usable
-gives `undecided backend-unavailable`.
+`--backend`, only the named backend is considered. An unusable backend at
+the start of `audit` gives status 3 with `backend-unavailable`. If the check
+fails inside an open run, the result is still `undecided backend-unavailable`.
 
 
 ### Update commands and results
@@ -1205,7 +1281,12 @@ and if neither is given the profile is selected automatically. For
 (the first is the recommendation) and runs `audit --backend <backend>
 $ARGUMENTS`, adding `--fast` when the answer's `fast` is true. If the question
 is closed without an answer it uses the backend of the first choice; if the
-question tool is unavailable or refused it runs `audit $ARGUMENTS`. While
+question tool is unavailable or refused it runs `audit $ARGUMENTS`. On
+`precheck-blocking` it shows `checks` and asks whether to fix the findings or
+continue with `--no-precheck`. If the user chooses to continue, the launcher
+restarts with `--ask-backend --no-precheck` and keeps `--no-precheck` on all
+subsequent `audit` commands, including after `choose-backend`. It shows
+`ignoredNotTolerated` when returned. While
 `nextAction` is `invoke-workflow`, it
 invokes `Workflow({name: "docaudit:docaudit-verify", args: {runId,
 requestPath}})` and then runs `python3 -B "${CLAUDE_SKILL_DIR}/engine" resume
