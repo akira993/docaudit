@@ -743,10 +743,14 @@ behavior:
    `precheck` exits 0 and returns that profile in `profileName`. An audit report
    records `- profileSelection: classifier-demoted`.
 4. If scope calculation fails for a reason outside items 1–3, such as
-   `impact-limit` or `corpus-unreadable:<path>`, `audit` skips items 5–9 and
-   opens a run. It exits 0 with `undecided` and the scope failure reason,
+   `impact-limit` or `corpus-unreadable:<path>`, this is not a refusal.
+   `audit` skips items 5–9 and opens a run, after the `choose-backend`
+   question below when that question applies. It exits 0 with `undecided` and the scope failure reason,
    recording one history line. An unavailable backend or a broken link does
    not change this result. `precheck` exits 3 with the same scope failure reason.
+   With `--ask-backend` and no `--backend`, when two or more backends are
+   usable, `audit` first exits 0 with `choose-backend` and opens no run.
+   Running again with one of the `choices` opens the run as described here.
    For the earlier `corpus-unreadable:<path>` refusal when
    `worktree.tolerateChangesIn` is nonempty, see the Pre-gate paragraph in
    [Evidence ledger and deterministic gate](#evidence-ledger-and-deterministic-gate).
@@ -843,7 +847,8 @@ awaiting state.
 With `--ask-backend`, no `--backend`, and at least two usable backends, the
 engine opens no run, exits with status 0, and prints the backend question
 after configuration loading, worktree tolerance validation, profile
-resolution, and the initial audit checks succeed. Argument inconsistencies (`accept-baseline-requires-full`,
+resolution, and the initial audit checks end without a refusal. A scope
+failure that skips the remaining initial checks is not a refusal. Argument inconsistencies (`accept-baseline-requires-full`,
 `backend-invalid`, and `fast-requires-codex`) are rejected before configuration
 loading. Those refusals and refusals in the checks above return status 3 before
 the question:
