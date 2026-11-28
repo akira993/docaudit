@@ -82,7 +82,7 @@ class Fix1Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             init_repo(root)
-            result = c_engine.run(root, ask_backend=True, deps=self._two_backend_deps())
+            result = c_engine.run(root, full=True, ask_backend=True, deps=self._two_backend_deps())
             self.assertEqual(result["exitCode"], 0)
             self.assertEqual(result["nextAction"], "choose-backend")
             self.assertIsNone(result["runId"])

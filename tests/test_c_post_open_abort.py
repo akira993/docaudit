@@ -58,9 +58,10 @@ class PostOpenAbortTests(unittest.TestCase):
         return result
 
     def _exhausted_run(self, root: Path) -> dict:
-        result = self._with_full_report_names(
-            lambda: _engine().run(root, True, "standard", _deps())
-        )
+        with mock.patch.object(_engine(), "_check_entry", return_value=_engine().EntryCheck()):
+            result = self._with_full_report_names(
+                lambda: _engine().run(root, True, "standard", _deps())
+            )
         self._assert_retryable(root, result, "path-exhausted")
         return result
 

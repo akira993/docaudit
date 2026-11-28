@@ -257,14 +257,18 @@ def _git_ignored_paths(root: str) -> set[str]:
     return {os.fsdecode(path) for path in result.stdout.split(b"\0") if path}
 
 
-def tree_snapshot(repo: Any, allowed_paths: Iterable[str], *, tolerated: Sequence[str] = ()) -> dict[str, str]:
+def tree_snapshot(
+    repo: Any, allowed_paths: Iterable[str], *, tolerated: Sequence[str] = (),
+    ignored_paths: set[str] | None = None,
+) -> dict[str, str]:
     """Record the worktree outside .git and the exact sealed outputs.
 
     Use metadata for Git-ignored regular files unless the path is tolerated.
     """
     root = _root_path(repo)
     excluded = _excluded_paths(allowed_paths)
-    ignored_paths = _git_ignored_paths(root)
+    if ignored_paths is None:
+        ignored_paths = _git_ignored_paths(root)
     entries: dict[str, str] = {}
     total_bytes = 0
 

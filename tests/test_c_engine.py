@@ -301,9 +301,7 @@ class EngineAcceptanceTests(unittest.TestCase):
             self.assertEqual((completed["nextAction"], completed["outcome"]),
                              ("done", "CONSISTENT"))
 
-    @unittest.skipIf(os.geteuid() == 0, "mode 000 does not deny the root user")
-    def test_cli_history_file_permission_errors_return_structured_results(self):
-        """T-F: CLI catches a history.jsonl permission error without a traceback."""
+    def _cli_history_permission_results(self, *, after_entry):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             init_repo(root)
@@ -326,18 +324,38 @@ class EngineAcceptanceTests(unittest.TestCase):
 
             environment = {"TMPDIR": str(Path(directory) / "tmp")}
             Path(environment["TMPDIR"]).mkdir()
-            with mock.patch.dict(os.environ, environment, clear=False):
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(mock.patch.dict(os.environ, environment, clear=False))
+                if after_entry:
+                    stack.enter_context(mock.patch.object(
+                        _engine(), "_check_entry", return_value=_engine().EntryCheck(),
+                    ))
                 audit_code, audit_result, audit_stderr = invoke(
                     ["audit", "--repo-root", str(root)]
                 )
-                abandon_code, abandon_result, abandon_stderr = invoke(
-                    ["resume", audit_result["runId"], "--abandon", "--repo-root", str(root)]
-                )
-
-            self.assertEqual((audit_code, audit_result["reason"]), (4, "PermissionError"))
-            self.assertEqual((abandon_code, abandon_result["reason"]), (4, "PermissionError"))
+                if after_entry:
+                    self.assertTrue(audit_result["runId"])
+                    abandon_code, abandon_result, abandon_stderr = invoke(
+                        ["resume", audit_result["runId"], "--abandon", "--repo-root", str(root)]
+                    )
+                    self.assertEqual((abandon_code, abandon_result["reason"]), (4, "PermissionError"))
+                    self.assertNotIn("Traceback", abandon_stderr)
+                else:
+                    self.assertIsNone(audit_result["runId"])
+                    self.assertEqual(sorted(path.name for path in state.iterdir()), ["history.jsonl"])
+                    self.assertEqual(history.stat().st_size, 0)
+                    self.assertFalse((root / "reports").exists())
             self.assertNotIn("Traceback", audit_stderr)
-            self.assertNotIn("Traceback", abandon_stderr)
+            return audit_code, audit_result["reason"]
+
+    @unittest.skipIf(os.geteuid() == 0, "mode 000 does not deny the root user")
+    def test_cli_history_file_permission_errors_return_structured_results(self):
+        """T-F: CLI catches a history.jsonl permission error without a traceback."""
+        self.assertEqual(self._cli_history_permission_results(after_entry=False), (3, "PermissionError"))
+
+    @unittest.skipIf(os.geteuid() == 0, "mode 000 does not deny the root user")
+    def test_cli_history_file_permission_errors_after_entry_return_structured_results(self):
+        self.assertEqual(self._cli_history_permission_results(after_entry=True), (4, "PermissionError"))
 
     def test_current_mdq_scope_refuses_when_restored_under_legacy_tool_list(self):
         """T-G: the legacy tool list rejects a saved scope that contains .mdq."""
@@ -1127,7 +1145,8 @@ class EngineRecoveryTests(unittest.TestCase):
             injected.capability_resolver = lambda directive, env: unavailable(
                 "backend-unavailable"
             )
-            with self.assertRaises(InjectedStop):
+            with mock.patch.object(_engine(), "_check_entry", return_value=_engine().EntryCheck()), \
+                    self.assertRaises(InjectedStop):
                 _engine().run(root, full=True, profile="standard", deps=injected)
             run_id = _run_id(root)
 

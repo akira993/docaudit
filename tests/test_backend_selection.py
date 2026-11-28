@@ -243,8 +243,24 @@ class CliOptionTests(_IsolatedEnv):
                 self.fail("--ask-backend waited for standard input")
             lines = [line for line in process.stdout.read().splitlines() if line.strip()]
             value = json.loads(lines[-1])
-            self.assertEqual(process.returncode, 0)
+            self.assertEqual(process.returncode, 3)
             self.assertEqual(value["reason"], "backend-unavailable")
+            self.assertIsNone(value["runId"])
+            self.assertFalse(_state(root).exists())
+
+    def test_ask_backend_with_no_backends_after_entry_records_undecided(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            init_repo(root)
+            with mock.patch.object(_engine(), "_check_entry", return_value=_engine().EntryCheck()):
+                code, result, _ = _invoke(
+                    ["audit", "--full", "--profile", "standard", "--ask-backend", "--repo-root", str(root)],
+                    _cap(),
+                )
+            self.assertEqual((code, result["nextAction"], result["outcome"], result["reason"]),
+                             (0, "done", "undecided", "backend-unavailable"))
+            self.assertTrue(result["runId"])
+            self.assertEqual(len((_state(root) / "history.jsonl").read_text(encoding="utf-8").splitlines()), 1)
 
 
 class NextActionTests(unittest.TestCase):
@@ -316,7 +332,8 @@ class ChooseBackendTests(_IsolatedEnv):
     def test_no_usable_backend_opens_the_run_and_is_undecided(self):
         with tempfile.TemporaryDirectory() as directory:
             root = self._root(directory)
-            result = _run(root, _cap(), ask_backend=True)
+            with mock.patch.object(_engine(), "_check_entry", return_value=_engine().EntryCheck()):
+                result = _run(root, _cap(), ask_backend=True)
             self.assertEqual(
                 (result["exitCode"], result["nextAction"], result["outcome"], result["reason"]),
                 (0, "done", "undecided", "backend-unavailable"),
@@ -461,7 +478,8 @@ class SealedSelectionTests(_IsolatedEnv):
             with self.subTest(options=options), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 init_repo(root)
-                result = _run(root, cap, **options)
+                with mock.patch.object(_engine(), "_check_entry", return_value=_engine().EntryCheck()):
+                    result = _run(root, cap, **options)
                 self.assertEqual(
                     (result["exitCode"], result["nextAction"], result["outcome"], result["reason"]),
                     (0, "done", "undecided", "backend-unavailable"),
@@ -474,7 +492,8 @@ class SealedSelectionTests(_IsolatedEnv):
             init_repo(root)
             (root / ".agents").mkdir()
             (root / ".agents" / "note.md").write_text("x\n", encoding="utf-8")
-            result = _run(root, _cap(codex=True, agy=True), backend="agy")
+            with mock.patch.object(_engine(), "_check_entry", return_value=_engine().EntryCheck()):
+                result = _run(root, _cap(codex=True, agy=True), backend="agy")
             self.assertEqual((result["outcome"], result["reason"]),
                              ("undecided", "backend-unavailable"))
             capability = _json(_run_dir(root, result["runId"]) / "capability.json")

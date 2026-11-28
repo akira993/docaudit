@@ -35,6 +35,12 @@ def plan_publication(repo,template,run_id):
         trial=base[0]+"_"+str(number).zfill(2)+base[1]
         if free(trial): return trial
     raise ReportPublishFailed("path-exhausted")
+def check_directory_access(repo, report_path):
+    directory = os.path.dirname(os.path.join(repo.path, report_path))
+    while not os.path.lexists(directory):
+        directory = os.path.dirname(directory)
+    if not os.access(directory, os.W_OK | os.X_OK):
+        raise ReportPublishFailed("report-unwritable")
 def _safe(text):
     if any(item in text for item in FORBIDDEN_FRAGMENTS) or EMAIL_RE.search(text): raise ValueError("report-unsafe")
 def _safe_judgement_path(path):
@@ -69,7 +75,10 @@ def render(facts):
     front=["---",f'title: "docaudit {date}"',f'description: "docaudit audit report"','category: "logs"',f"created: {date}",f"updated: {date}",'version: "report/1.0"',"docaudit: "+json.dumps(docaudit,sort_keys=True,separators=(",",":")),"---",""]
     changed=facts.get("changed",[]); impacted=facts.get("impacted",[])
     findings=facts.get("findings",[])
-    lines=list(front)+[REPORT_SECTIONS[0],"",REPORT_SECTIONS[1],f"- runId: {facts['runId']}",f"- mode: {facts.get('mode','')}",f"- profile: {facts['profileName']}",f"- resolvedBackendModel: {facts.get('resolvedBackendModel','')}",f"- enabledLayers: {', '.join(facts.get('enabledLayers',[]))}",f"- contractVersion: {facts.get('contractVersion',CONTRACT_VERSION)}",f"- HEAD: {facts.get('headCommit')}",f"- anchor: {facts.get('anchor')}"]
+    lines=list(front)+[REPORT_SECTIONS[0],"",REPORT_SECTIONS[1],f"- runId: {facts['runId']}",f"- mode: {facts.get('mode','')}",f"- profile: {facts['profileName']}"]
+    if facts.get("profileSelectionSource") is not None:
+        lines.append(f"- profileSelection: {facts['profileSelectionSource']}")
+    lines += [f"- resolvedBackendModel: {facts.get('resolvedBackendModel','')}",f"- enabledLayers: {', '.join(facts.get('enabledLayers',[]))}",f"- contractVersion: {facts.get('contractVersion',CONTRACT_VERSION)}",f"- HEAD: {facts.get('headCommit')}",f"- anchor: {facts.get('anchor')}"]
     if "baseline" in facts:
         baseline=facts["baseline"]
         if baseline is None:

@@ -7,14 +7,16 @@ import hashlib
 import inspect
 import json
 import os
+import posixpath
 import re
 import threading
-from dataclasses import replace
+from bisect import bisect_left
+from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 from typing import Any, Mapping
 
 from . import (
-    c_cap, c_config, c_evidence, c_gate, c_history, c_io, c_profile, c_report,
+    c_cap, c_check, c_config, c_evidence, c_gate, c_history, c_io, c_profile, c_report,
     c_retrieval, c_run, c_scope, c_workflow, procs,
 )
 from .contract import CONTRACT_VERSION
@@ -58,10 +60,7 @@ def _tolerated_paths(config):
     return json.loads(config.normalized_json).get("worktree", {}).get("tolerateChangesIn", [])
 
 
-def _check_tolerated_paths(repo, config):
-    tolerated = _tolerated_paths(config)
-    if not tolerated:
-        return
+def _protected_tolerated_path(config):
     template = config.facts["report"]["path"]
     report_rx = c_scope._report_rx(template)
     report_directory_patterns = report_rx.pattern[1:-1].split("/")[:-1]
@@ -79,6 +78,21 @@ def _check_tolerated_paths(repo, config):
             or candidate.startswith(state_root)
             or report_contains
         )
+    def protected(value):
+        directory = value.endswith("/")
+        return (
+            value.rstrip("/") == CONFIG_PATH
+            or protected_directory(value if directory else value + "/")
+            or (not directory and report_rx.fullmatch(value) is not None)
+        )
+    return protected
+
+
+def _check_tolerated_paths(repo, config):
+    tolerated = _tolerated_paths(config)
+    if not tolerated:
+        return
+    protected = _protected_tolerated_path(config)
     for value in tolerated:
         try:
             ignored = procs.run_subprocess(
@@ -99,14 +113,7 @@ def _check_tolerated_paths(repo, config):
             raise c_config.ConfigRejected("git-failed")
         if tracked.stdout:
             raise c_config.ConfigRejected("config-invalid:worktree.tolerateChangesIn")
-        directory = value.endswith("/")
-        path = value[:-1] if directory else value
-        protected = (
-            path == CONFIG_PATH
-            or protected_directory(value if directory else value + "/")
-            or (not directory and report_rx.fullmatch(value) is not None)
-        )
-        if protected:
+        if protected(value):
             raise c_config.ConfigRejected("config-invalid:worktree.tolerateChangesIn")
     try:
         corpus = c_scope.compute_corpus(repo, config.facts)
@@ -119,6 +126,50 @@ def _check_tolerated_paths(repo, config):
         for value in tolerated for document in corpus
     ):
         raise c_config.ConfigRejected("config-invalid:worktree.tolerateChangesIn")
+
+
+def _has_descendant(paths, prefix):
+    index = bisect_left(paths, prefix)
+    return index < len(paths) and paths[index].startswith(prefix)
+
+
+def _ignored_not_tolerated(repo, config, ignored, corpus):
+    tolerated = _tolerated_paths(config)
+    candidates = {value for value in ignored if not c_evidence._is_tolerated(value, tolerated)}
+    if not candidates:
+        return []
+    try:
+        tracked_output = c_scope._git(repo, ["ls-files", "-z"])
+        tracked = sorted(os.fsdecode(path) for path in tracked_output.split(b"\0") if path)
+        if config.facts["corpus"]["respectGitignore"]:
+            corpus = []
+        elif corpus is None:
+            corpus = c_scope.compute_corpus(repo, config.facts)
+    except (c_scope.ScopeRejected, OSError, procs.subprocess.TimeoutExpired):
+        return []
+    tracked_files = set(tracked)
+    documents = set(corpus)
+    protected = _protected_tolerated_path(config)
+    rejected_dirs = set()
+    accepted = set()
+    for value in candidates:
+        directory = value.endswith("/")
+        path = value.rstrip("/")
+        try:
+            c_config._tolerated_paths([value])
+            valid = True
+        except c_config.ConfigRejected:
+            valid = False
+        if (valid and not protected(value) and path not in tracked_files
+                and not _has_descendant(tracked, path + "/")
+                and value not in documents and not (directory and _has_descendant(corpus, value))
+                and os.path.lexists(os.path.join(repo.path, path))):
+            accepted.add(value)
+        elif directory:
+            rejected_dirs.add(value)
+    folders = {value for value in accepted if value.endswith("/")} | rejected_dirs
+    return sorted(value for value in accepted
+                  if not any(parent + "/" in folders for parent in _parents(value)))
 
 
 def _repo_run_rel(run_id: str, name: str) -> str:
@@ -154,6 +205,17 @@ def _stage1(run_id: str):
     files += [_repo_run_rel(run_id, name) for name in RUN_NAMES]
     directories = [".claude", ".claude/state", STATE, f"{STATE}/runs", f"{STATE}/runs/{run_id}", f"{STATE}/anchors"]
     return _with_temps(files), directories
+
+
+def _paths_created_before_project(run_id: str, report_path: str | None) -> set[str]:
+    paths = set(_stage1(run_id)[1])
+    paths.update(f"{c_run.STATE_REL}/{name}"
+                 for name in (c_run._OPEN, c_run._LEASE, c_run._LEASE_INFO, c_run._MUTEX))
+    if report_path is not None:
+        paths.update(_parents(report_path))
+    run_dir = posixpath.normpath(_repo_run_rel(run_id, ""))
+    normalized = {posixpath.normpath(path) for path in paths}
+    return {path for path in normalized if path != run_dir and not path.startswith(run_dir + "/")}
 
 
 def _hook(dependencies: EngineDeps, name: str, context: dict[str, Any]) -> None:
@@ -843,12 +905,12 @@ def _with_selection(repo, capability, selection):
     return document
 
 
-def _backend_choices(repo, dependencies):
+def _backend_choices(repo, dependencies, facts=None):
     """The backends to ask about, or None when at most one backend is usable."""
-    env = dict(os.environ)
-    env["CLAUDE_PROJECT_DIR"] = repo.path
-    facts = capability_document(dependencies.capability_resolver("auto", env))
-    agy = facts.get("agyAvailable") is True and c_cap.agy_repo_block(repo.path) is None
+    if facts is None:
+        env = dict(os.environ, CLAUDE_PROJECT_DIR=repo.path)
+        facts = _with_selection(repo, dependencies.capability_resolver("auto", env), None)
+    agy = facts.get("agyAvailable") is True and facts.get("agyRepoBlock") is None
     codex = facts.get("available") is True
     claude = facts.get("workflowAvailable") is True
     if agy + codex + claude < 2:
@@ -861,6 +923,147 @@ def _backend_choices(repo, dependencies):
     if claude:
         choices.append({"backend": "claude", "fast": False})
     return choices
+
+
+@dataclass
+class EntryCheck:
+    scope: dict | None = None
+    plan: c_profile.SealedPlan | None = None
+    checks: list[dict] = field(default_factory=list)
+    notices: list[dict[str, str]] = field(default_factory=list)
+    ignored: list[str] = field(default_factory=list)
+    reason: str | None = None
+    capability: dict | None = None
+    run_id: str | None = None
+    defer_to_open_run: bool = False
+
+
+def _read_entry_anchor(repo, profile):
+    try:
+        return c_history.read_anchor(repo, profile)
+    except OSError as exc:
+        raise EngineRejected(type(exc).__name__) from exc
+
+
+def _check_entry(repo, config, profile, mode, table, *, dependencies=None,
+                 backend_selection=None, ask_backend=False, no_precheck=False):
+    precheck = dependencies is None
+    result = EntryCheck()
+
+    def issue(reason, detail):
+        if precheck:
+            result.notices.append({"reason": reason, "detail": detail})
+        else:
+            result.reason = reason
+
+    try:
+        current = c_run.read_open_record(repo)
+    except (OSError, ValueError, c_io.IoRejected):
+        # Opening a run still validates its state record under the mutex.
+        if not precheck:
+            result.defer_to_open_run = True
+            return result
+        current = None
+    if current is not None:
+        state = current.get("state") if isinstance(current, dict) else None
+        run_id = current.get("runId") if isinstance(current, dict) else None
+        readable = isinstance(state, str) and isinstance(run_id, str)
+        if not precheck and (not readable or state != "closed"):
+            result.defer_to_open_run = True
+            return result
+        if precheck and readable and state != "closed":
+            issue("run-open", f"Run {run_id} has state {state}.")
+
+    try:
+        history = c_history._read_history_locked(repo, None)
+    except (c_history.HistoryRejected, OSError) as exc:
+        if precheck:
+            raise
+        result.reason = getattr(exc, "reason", type(exc).__name__)
+
+    if result.reason is None:
+        try:
+            scope, selected, _ = c_scope.select_scope(
+                repo, config.facts, profile, mode, table, history=history,
+                read_anchor=c_history.read_anchor if precheck else _read_entry_anchor,
+            )
+            result.scope = scope
+            result.plan = c_profile.resolve(table, selected, config.capability)
+        except (c_history.HistoryRejected, EngineRejected, c_scope.ScopeRejected,
+                c_profile.ProfileRejected, c_io.IoRejected, OSError, ValueError) as exc:
+            if precheck:
+                raise
+            reason = getattr(exc, "reason", type(exc).__name__)
+            if isinstance(exc, (c_history.HistoryRejected, EngineRejected)) or reason in {
+                "snapshot-too-large", "anchor-missing",
+            }:
+                result.reason = reason
+
+    ignored = c_evidence._git_ignored_paths(repo.path)
+    corpus = None if result.scope is None else result.scope["corpus"]
+    result.ignored = _ignored_not_tolerated(repo, config, ignored, corpus)
+    if result.plan is None:
+        return result
+
+    if not precheck:
+        directive = "auto" if ask_backend else result.plan.backendDirective
+        env = dict(os.environ, CLAUDE_PROJECT_DIR=repo.path)
+        capability = dependencies.capability_resolver(directive, env)
+        result.capability = _with_selection(repo, capability, backend_selection)
+        if c_evidence.deps.resolve_backend(directive, result.capability) is None:
+            result.reason = "backend-unavailable"
+            return result
+
+    result.run_id = c_run._run_id()
+    report_path = None
+    try:
+        report_path = c_report.plan_publication(repo, config.facts["report"]["path"], result.run_id)
+        c_report.check_directory_access(repo, report_path)
+    except (OSError, c_io.IoRejected, c_report.ReportPublishFailed) as exc:
+        issue(getattr(exc, "reason", type(exc).__name__),
+              "The audit report cannot be published at the configured location.")
+        if not precheck:
+            return result
+
+    if mode == "full":
+        try:
+            os.close(c_io.open_dir_fd(repo, c_history.ANCHOR_DIR))
+        except FileNotFoundError:
+            pass
+        except (OSError, c_io.IoRejected) as exc:
+            issue(getattr(exc, "reason", type(exc).__name__), f"Cannot open {c_history.ANCHOR_DIR} as a directory.")
+            if not precheck:
+                return result
+
+    try:
+        # A preview has no backend-specific artifacts. Its report path can also be unavailable.
+        allowed = [f"{STATE}/{name}" for name in c_evidence.STATE_FILES]
+        allowed.append(f"{c_history.ANCHOR_DIR}/{result.plan.profileName}.json")
+        if report_path is not None:
+            workflow_docs = None if precheck else _workflow_docs(result.plan.document(), result.capability, result.scope)
+            allowed = c_evidence.allowed_write_paths(
+                result.run_id, result.plan.profileName, report_path, workflow_docs=workflow_docs,
+            )
+        c_evidence.tree_snapshot(repo, allowed, tolerated=_tolerated_paths(config), ignored_paths=ignored)
+    except c_evidence.EvidenceRejected as exc:
+        if exc.reason == "worktree-too-large":
+            issue(exc.reason, "The worktree exceeds the snapshot entry or byte limit.")
+            if not precheck:
+                return result
+    except (OSError, c_io.IoRejected):
+        # The run handles tree digest errors after opening.
+        pass
+
+    if "L-PROJECT" in result.plan.enabledLayers and not no_precheck:
+        result.checks, _ = c_check._builtin(
+            {"repo": repo, "scope": result.scope, "config_facts": config.facts},
+            created_link_targets=_paths_created_before_project(result.run_id, report_path),
+        )
+        if not precheck:
+            result.checks = [item for item in result.checks if item["blocking"]]
+            if result.checks:
+                result.reason = "precheck-blocking"
+    return result
 
 
 def _early(repo, handle, dependencies, journal, timeline, reason, profile_name, outcome="undecided", ledger=None, scope=None):
@@ -992,7 +1195,8 @@ def _tree_before(repo, handle, allowed, resolved, tolerated=()):
     return digest
 
 
-def _drive_new(repo, handle, guard, requested_profile, mode, dependencies, config, accept_baseline=False, backend_selection=None):
+def _drive_new(repo, handle, guard, requested_profile, mode, dependencies, config,
+               accept_baseline=False, backend_selection=None, entry_capability=None):
     guard.bind_run(handle.run_id)
     c_retrieval.cleanup_orphans(repo, handle.run_id)
     files, directories = _stage1(handle.run_id)
@@ -1011,10 +1215,11 @@ def _drive_new(repo, handle, guard, requested_profile, mode, dependencies, confi
         return _early(repo, handle, dependencies, journal, timeline, exc.reason, requested_profile or _default_row(dependencies.profile_table)["name"])
     _file_stage(handle, dependencies, journal, "scoped", "scope.json", scope)
     _file_stage(handle, dependencies, journal, "planned", "plan.json", plan.document())
-    capability_env = dict(os.environ)
-    capability_env["CLAUDE_PROJECT_DIR"] = repo.path
-    capability = timeline.call("C-EVIDENCE", dependencies.capability_resolver, plan.backendDirective, capability_env)
-    capability_doc = _with_selection(repo, capability, backend_selection)
+    capability_doc = entry_capability
+    if capability_doc is None:
+        capability_env = dict(os.environ, CLAUDE_PROJECT_DIR=repo.path)
+        capability = timeline.call("C-EVIDENCE", dependencies.capability_resolver, plan.backendDirective, capability_env)
+        capability_doc = _with_selection(repo, capability, backend_selection)
     _file_stage(handle, dependencies, journal, "capability-detected", "capability.json", capability_doc)
     resolved = c_evidence.deps.resolve_backend(plan.backendDirective, capability_doc)
     if resolved is None:
@@ -1259,7 +1464,7 @@ def _drive_resume(repo, handle, guard, dependencies):
     return _after_seal(repo, handle, guard, dependencies, journal, config, scope, plan, capability, manifest, timeline)
 
 
-def run(repo_root, full: bool = False, profile: str | None = None, deps: EngineDeps | None = None, accept_baseline: bool = False, backend: str | None = None, fast: bool = False, ask_backend: bool = False):
+def run(repo_root, full: bool = False, profile: str | None = None, deps: EngineDeps | None = None, accept_baseline: bool = False, backend: str | None = None, fast: bool = False, ask_backend: bool = False, no_precheck: bool = False):
     dependencies = deps or production()
     mode = "full" if full else "incremental"
     if accept_baseline and not full:
@@ -1275,23 +1480,43 @@ def run(repo_root, full: bool = False, profile: str | None = None, deps: EngineD
             config = c_config.load_config(repo)
             _check_tolerated_paths(repo, config)
             c_profile.resolve(dependencies.profile_table, profile, config.capability)
-            if ask_backend and backend is None:
-                choices = _backend_choices(repo, dependencies)
+            selection = {"backend": backend, "fast": fast}
+            ask_for_choice = ask_backend and backend is None
+            entry = _check_entry(
+                repo, config, profile, mode, dependencies.profile_table, dependencies=dependencies,
+                backend_selection=selection, ask_backend=ask_for_choice, no_precheck=no_precheck,
+            )
+            extras = {"ignoredNotTolerated": entry.ignored} if entry.ignored else {}
+            if entry.reason is not None:
+                if entry.reason == "precheck-blocking":
+                    extras["checks"] = entry.checks
+                return _next(3, "abort", None, None, entry.reason) | extras
+            if ask_for_choice and not entry.defer_to_open_run:
+                choices = _backend_choices(repo, dependencies, entry.capability)
                 if choices is not None:
-                    return _next(0, "choose-backend", None, None, choices=choices)
+                    return _next(0, "choose-backend", None, None, choices=choices) | extras
             stage_files, stage_dirs = _stage0()
             guard = c_io.register_write_guard(repo, stage_files, stage_dirs, allow_run_bootstrap=True)
             handle = None
             try:
-                handle = c_run.open_run(repo, profile or _default_row(dependencies.profile_table)["name"])
+                handle = c_run.open_run(
+                    repo, profile or _default_row(dependencies.profile_table)["name"], run_id=entry.run_id,
+                )
                 try:
-                    return _drive_new(repo, handle, guard, profile, mode, dependencies, config, accept_baseline, {"backend": backend, "fast": fast})
+                    return _drive_new(
+                        repo, handle, guard, profile, mode, dependencies, config,
+                        accept_baseline, selection, entry.capability,
+                    ) | extras
                 except EngineRejected as exc:
-                    return _handle_engine_rejection(repo, handle, dependencies, exc)
+                    return _handle_engine_rejection(repo, handle, dependencies, exc) | extras
                 except (OSError, c_io.IoRejected, c_run.RunRejected, c_profile.ProfileRejected,
                         c_report.ReportPublishFailed,
                         c_evidence.EvidenceRejected, c_history.HistoryRejected) as exc:
-                    return _next(4, "abort", handle.run_id, None, getattr(exc, "reason", type(exc).__name__))
+                    return _next(4, "abort", handle.run_id, None, getattr(exc, "reason", type(exc).__name__)) | extras
+            except (c_run.RunRejected, c_io.IoRejected) as exc:
+                return _next(3, "abort", None, None, exc.reason) | extras
+            except OSError as exc:
+                return _next(4, "abort", getattr(exc, "run_id", None), None, type(exc).__name__) | extras
             finally:
                 if handle is not None and handle.lease_fd >= 0:
                     c_retrieval.cleanup(repo, handle.run_id, handle.state_dir_fd)

@@ -108,7 +108,8 @@ class CliScopeTests(unittest.TestCase):
             clock=lambda: "2026-01-02T00:00:00Z", capability_resolver=forbidden,
             layer_adapters={}, run_subprocess=forbidden, fault_hooks={"scoped": stop},
         )
-        with self.assertRaises(ScopeCaptured) as caught:
+        with mock.patch.object(c_engine, "_check_entry", return_value=c_engine.EntryCheck()), \
+                self.assertRaises(ScopeCaptured) as caught:
             c_engine.run(self.root, full=full, profile=profile, deps=dependencies)
         target = self.root / c_run.STATE_REL / "runs" / str(caught.exception) / "scope.json"
         return json.loads(target.read_text(encoding="utf-8"))
