@@ -2,7 +2,7 @@
 
 English: [PROMPTS.md](PROMPTS.md)
 
-Claude Code の中で docaudit を動かすための、コピーして使えるプロンプト集です。各例には期待される結果を添えているので、正常な結果と問題を見分けられます。`/docaudit:audit` のオプションは `--full`、`--accept-baseline`（`--full` と併用する場合だけ）、`--profile focused|standard|extended`、`--backend agy|codex|claude`、`--fast`（`--backend codex` と併用する場合だけ）です。監査は報告専用です。監査前に `/docaudit:preflight` を実行すると、組み込み検査の所見が表示され、会話モデルが文書の修正案を作ります。承認した箇所だけを直し、検査を再実行します。`--deep` を加えると、修正の承認前に監査の判定基準でも影響対象の文書を読みます。
+Claude Code の中で docaudit を動かすための、コピーして使えるプロンプト集です。各例には期待される結果を添えているので、正常な結果と問題を見分けられます。`/docaudit:audit` のオプションは `--full`、`--accept-baseline`（`--full` と併用する場合だけ）、`--profile focused|standard|extended`、`--backend agy|codex|claude`、`--fast`（`--backend codex` と併用する場合だけ）、`--no-precheck`（run を開く前の組み込み検査だけを飛ばす）です。監査は報告専用です。監査前に `/docaudit:preflight` を実行すると、組み込み検査の所見が表示され、会話モデルが文書の修正案を作ります。承認した箇所だけを直し、検査を再実行します。`--deep` を加えると、修正の承認前に監査の判定基準でも影響対象の文書を読みます。
 
 skill は位置引数の profile も受け付けます。`/docaudit:audit standard` は `/docaudit:audit --profile standard` と同じで、`focused`・`extended` も同様です。両方を指定するときは同じ値にする必要があり、異なると解析は終了値 2 で失敗します。どちらも指定しなければ profile は自動選択されます。
 
@@ -16,7 +16,7 @@ skill は位置引数の profile も受け付けます。`/docaudit:audit standa
 このリポジトリで /docaudit:audit --full を実行して。終わったら公開された report を開き、失敗と判定された文書を要約と一緒に列挙して。その後、それぞれについて .claude/state/docaudit/runs/<runId>/ の証拠台帳にある judgement の証拠文字列を見せて（Claude Code の agent で検証した run では requests/<seq>/judgements/ にもある）。文書は編集しないで。
 ```
 
-期待: `NEEDS_FIX` または `CONSISTENT`。corpus の最初の run では `NEEDS_FIX` が普通です。証拠台帳は原文のまま、履歴の judgement は伏字です。`undecided backend-unavailable` は、`--backend` を指名せず Claude Code の外で Codex CLI も設定済みの agy も使えない場合、または `--backend` で指名した backend を使えない場合に起きます。後者は Claude Code の中でも起きます。検証の開始前に `undecided` で終わった run は report を公開しません。たとえば `undecided backend-unavailable` で終わった run には、開く report がありません。文書判定だけで `NEEDS_FIX` のままなら、`/docaudit:audit --full --accept-baseline` がその run から anchor を書けます。その他の blocking finding は先に直してください。
+期待: `NEEDS_FIX` または `CONSISTENT`。corpus の最初の run では `NEEDS_FIX` が普通です。証拠台帳は原文のまま、履歴の judgement は伏字です。2.2.0 から、`--backend` を指名せず Claude Code の外で Codex CLI も設定済みの agy も使えない場合、または `--backend` で指名した backend を使えない場合は、run を開く前に終了値 3・`backend-unavailable` で止まります。指名した backend が使えないときは Claude Code の中でも同じです。最初の点検の後や再開した run の中で使えないと分かったときは、引き続き `undecided backend-unavailable` で終わります。検証の開始前に `undecided` で終わった run は report を公開しません。たとえば `undecided backend-unavailable` で終わった run には、開く report がありません。文書判定だけで `NEEDS_FIX` のままなら、`/docaudit:audit --full --accept-baseline` がその run から anchor を書けます。その他の blocking finding は先に直してください。
 
 ## 2. 最初の監査の指摘を直して、もう一度
 
@@ -34,7 +34,7 @@ skill は位置引数の profile も受け付けます。`/docaudit:audit standa
 直前の commit で file を変更した。/docaudit:audit を実行して、影響を受けた文書・verdict・report の path を教えて。
 ```
 
-期待: 文書がまだ一致していれば `CONSISTENT`、そうでなければ失敗した文書付きの `NEEDS_FIX`。`undecided anchor-missing` はこの profile にまだ anchor がないという意味なので、先に例 1 を `--full`（または `--full --accept-baseline`）で、その run が profile を指定していた場合は位置引数または `--profile` で同じ profile を指定して実行してください。`undecided impact-limit` は変更された文書と `impact.map`・`impact.ssotSources`・`impact.heuristics`・`changes.regressionRecheck` で追加された文書の合計が `impact.maxImpactedDocs` を超えたという意味で、`--full` で実行するか、`impact.maxImpactedDocs` を上げるか、文書を追加する経路（`impact.map`・`impact.ssotSources`・`impact.heuristics`・`changes.regressionRecheck`）を絞ります。変更された文書自身も、削除されたものを除き、常に数えられます。
+期待: 文書がまだ一致していれば `CONSISTENT`、そうでなければ失敗した文書付きの `NEEDS_FIX`。終了値 3・`anchor-missing` は、この profile にまだ anchor がなく、監査が run を開く前に止まったことを示します。run の中で同じ条件に当たったときは `undecided anchor-missing` で終わります。どちらの場合も、先に例 1 を `--full`（または `--full --accept-baseline`）で、その run が profile を指定していた場合は位置引数または `--profile` で同じ profile を指定して実行してください。`undecided impact-limit` は変更された文書と `impact.map`・`impact.ssotSources`・`impact.heuristics`・`changes.regressionRecheck` で追加された文書の合計が `impact.maxImpactedDocs` を超えたという意味で、`--full` で実行するか、`impact.maxImpactedDocs` を上げるか、文書を追加する経路（`impact.map`・`impact.ssotSources`・`impact.heuristics`・`changes.regressionRecheck`）を絞ります。変更された文書自身も、削除されたものを除き、常に数えられます。
 
 ## 4. focused profile での素早い確認
 
@@ -71,10 +71,10 @@ Codex CLI が利用可能性検査に合格し、`enabledLayers` が 7 層すべ
 ## 7. undecided や REFUSED の結果を理解する
 
 ```
-直前の /docaudit:audit が outcome <undecided|REFUSED>、reason <reason> で終わった。plugin ディレクトリの docs/CONFIG-1.0.0.md を使って、docaudit 2.1.0 でこの理由が何を意味するか説明し、anchor が動いたかどうかと、次に何を実行すべきかを教えて。file は変更しないで。
+直前の /docaudit:audit が outcome <null|undecided|REFUSED>、reason <reason> で終わった。plugin ディレクトリの docs/CONFIG-1.0.0.md を使って、インストール済みの docaudit でこの理由が何を意味するか説明し、anchor が動いたかどうかと、次に何を実行すべきかを教えて。file は変更しないで。
 ```
 
-期待: 説明と次の一手。よくある場合: `anchor-missing`（その run が profile を指定していた場合は位置引数または `--profile` で同じ profile を指定し、`--full` で実行）、`worktree-modified`（`worktreeDiff` を確認する。書込み元を止めて再実行するか、report に `worktreeDiffIgnoredOnly` の案内があれば、対象となる Git が無視する場所を `worktree.tolerateChangesIn` に書くか、書き出し先を作業木の外へ移す）、`worktree-too-large`（Git が無視する項目も含めて作業木の項目数を減らす。容量の上限に達した場合は、中身からハッシュ値を計算するファイルの容量を減らす。その後、再実行する）、`config-drift`（run 中に設定が変わった。再実行）、`run-awaiting-external` または `run-interrupted-resume-required`（前の run が開いたまま。例 8 を参照）。
+期待: 説明と次の一手。2.2.0 から、`anchor-missing` と `worktree-too-large` は run を開く前に終了値 3 で止まります。run の中で同じ条件に当たったときは引き続き `undecided` です。`precheck-blocking` なら `checks` を示し、指摘を直すか `--no-precheck` で続けるかを尋ねます。`report-unwritable` なら、権限を直すか書き込める場所に設定を変える手順を伝えます。`ignoredNotTolerated` があれば、Git が無視しており `worktree.tolerateChangesIn` に含まれない場所の案内として示します。よくある場合: `anchor-missing`（その run が profile を指定していた場合は位置引数または `--profile` で同じ profile を指定し、`--full` で実行）、`worktree-modified`（`worktreeDiff` を確認する。書込み元を止めて再実行するか、report に `worktreeDiffIgnoredOnly` の案内があれば、対象となる Git が無視する場所を `worktree.tolerateChangesIn` に書くか、書き出し先を作業木の外へ移す）、`worktree-too-large`（Git が無視する項目も含めて作業木の項目数を減らす。容量の上限に達した場合は、中身からハッシュ値を計算するファイルの容量を減らす。その後、再実行する）、`config-drift`（run 中に設定が変わった。再実行）、`run-awaiting-external` または `run-interrupted-resume-required`（前の run が開いたまま。例 8 を参照）。
 
 ## 8. 開いたままの run を再開または放棄する
 
@@ -96,7 +96,7 @@ python3 ~/.claude/skills/docaudit/skills/audit/engine audit --profile standard -
 
 engine の `audit` コマンドも位置引数の profile（例: `audit standard --backend codex --repo-root /path/to/repo`）を受け付け、併記時の値の一致と自動選択の規則は skill と同じです。
 
-engine の結果では出力の最終行を JSON として読み、`outcome` を確認します。`reportPath` があるのは report が公開された場合だけです（例: `undecided backend-unavailable` には report も `reportPath` もありません）。終了値 0 は `CONSISTENT`・`NEEDS_FIX`・`undecided`・`REFUSED` のすべてを含むので、判断には終了値ではなく `outcome` を使ってください。終了値 2 はコマンド行の解析で未知の option・command 名・profile 名、曖昧な省略形の option（例: `--f`）、option の値の欠落、必須の位置引数（例: `resume` の run ID）の欠落、余分な引数、位置引数の profile と `--profile` の値の不一致、または command のない呼び出し（`--version` 指定時を除く）が拒否されたことを示し、JSON の結果行の代わりに `usage:` で始まる使い方が標準エラーに表示されます。終了値 3 は engine が run を開くことを拒否したことで、`reason` に理由が出ます。無効な `--backend` 値は engine が `backend-invalid` として扱い、終了値 3 になります。`fcntl.F_GETPATH` が無い場合の `io-unsupported-platform` は `runId: null` で、`audit`・`resume`（`--abandon` なし）は終了値 3、書込みに進む `migrate` は 4 です（macOS 上で模擬、Linux 実機では未実行）。 `audit --ask-backend` は `--backend` なしで利用可能な backend が 2 つ以上なら、先に終了値 0 で `choose-backend` の質問を返します。
+engine の結果では出力の最終行を JSON として読み、`outcome` を確認します。`reportPath` があるのは report が公開された場合だけです（例: `undecided backend-unavailable` には report も `reportPath` もありません）。終了値 0 のときは、`outcome` で `CONSISTENT`・`NEEDS_FIX`・`undecided`・`REFUSED` を見分けます。終了値 2 はコマンド行の解析で未知の option・command 名・profile 名、曖昧な省略形の option（例: `--f`）、option の値の欠落、必須の位置引数（例: `resume` の run ID）の欠落、余分な引数、位置引数の profile と `--profile` の値の不一致、または command のない呼び出し（`--version` 指定時を除く）が拒否されたことを示し、JSON の結果行の代わりに `usage:` で始まる使い方が標準エラーに表示されます。終了値 3 は engine が run を開くことを拒否したことで、`reason` に理由が出ます。無効な `--backend` 値は engine が `backend-invalid` として扱い、終了値 3 になります。`fcntl.F_GETPATH` が無い場合の `io-unsupported-platform` は `runId: null` で、`audit`・`resume`（`--abandon` なし）は終了値 3、書込みに進む `migrate` は 4 です（macOS 上で模擬、Linux 実機では未実行）。 `audit --ask-backend` は `--backend` なしで利用可能な backend が 2 つ以上なら、最初の点検を通った後に終了値 0 で `choose-backend` の質問を返します。2.2.0 から、使える backend がない、範囲や作業木の上限を超えた、anchor がない、記録を読めない、報告書の置き場に問題がある、または組み込み検査が進行を止める所見を出したときは、この点検で終了値 3 で止まります。`reason` に理由が出ます。履歴と報告書は残りません。
 
 skill 自体を非対話で動かすには、リポジトリで Claude Code を print mode で使います。
 
