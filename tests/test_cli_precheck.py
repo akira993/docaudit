@@ -90,7 +90,8 @@ class CliPrecheckTests(unittest.TestCase):
                 raise ProjectCaptured(context["record"]["data"]["findings"])
 
         deps = _deps(adapters={"L-PROJECT": c_check.adapter}, hooks={"layer-done": capture})
-        with self.assertRaises(ProjectCaptured) as caught:
+        with mock.patch.object(c_engine, "_check_entry", return_value=c_engine.EntryCheck()), \
+                self.assertRaises(ProjectCaptured) as caught:
             c_engine.run(self.root, full=full, profile="standard", deps=deps)
         return caught.exception.args[0]
 
@@ -100,7 +101,8 @@ class CliPrecheckTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertFalse((self.root / c_run.STATE_REL).exists())
         self.assertEqual(set(output), {"profileName", "mode", "anchor", "changed", "impacted",
-                                       "projectLayer", "checks", "projectChecksSkipped", "warnings"})
+                                       "projectLayer", "checks", "projectChecksSkipped", "warnings",
+                                       "entry", "ignoredNotTolerated"})
         self.assertEqual((output["profileName"], output["mode"], output["anchor"]), ("standard", "full", None))
         self.assertEqual(output["changed"], [])
         self.assertTrue(output["projectLayer"])

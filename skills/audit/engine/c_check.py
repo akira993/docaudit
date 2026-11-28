@@ -160,7 +160,7 @@ def _resolve(doc, target):
     return value, outside
 
 
-def _exists_inside(root, rel):
+def _exists_inside(root, rel, *, allow_missing=False):
     target = os.path.join(root, rel)
     try:
         if os.path.commonpath((os.path.realpath(target), os.path.realpath(root))) != os.path.realpath(root):
@@ -171,6 +171,8 @@ def _exists_inside(root, rel):
             current = os.path.join(current, part)
             if stat.S_ISLNK(os.lstat(current).st_mode): return False
         return os.path.isfile(target) or os.path.isdir(target)
+    except FileNotFoundError:
+        return allow_missing
     except (OSError, ValueError):
         return False
 
@@ -228,7 +230,7 @@ def _front(text):
     return None
 
 
-def _builtin(ctx):
+def _builtin(ctx, *, created_link_targets=()):
     root = _root(ctx)
     docs = sorted(set(ctx["scope"].get("corpus", ())))
     cfg = ctx["config_facts"].get("documentChecks", {})
@@ -257,7 +259,9 @@ def _builtin(ctx):
         if not _excluded(path, cfg, "links"):
             for target in _targets(text):
                 resolved, outside = _resolve(path, target)
-                if resolved is not None and (outside or not _exists_inside(root, resolved)):
+                if resolved is not None and (outside or not _exists_inside(
+                    root, resolved, allow_missing=resolved in created_link_targets,
+                )):
                     add("links", path, "FAIL", "broken relative link: " + target)
         if not _excluded(path, cfg, "existence"):
             scrubbed = _mask_fenced(text)

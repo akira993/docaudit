@@ -174,16 +174,17 @@ def _baseline(repo, anchor):
                 value=manifest.get(key)
                 if values[key] is None and isinstance(value,str): values[key]=value
     return {"runId":run_id,**values}
-def compute_scope_from(repo, facts, profile_name, mode, snapshot, corpus, profile_table, *, history=None):
+def compute_scope_from(repo, facts, profile_name, mode, snapshot, corpus, profile_table, *, history=None, read_anchor=None):
     """Compute a profile-specific scope from one already captured worktree view."""
     f=_facts(facts)
     from . import c_history
+    if read_anchor is None: read_anchor=c_history.read_anchor
     if mode == "full":
-        try: baseline_anchor=c_history.read_anchor(repo,profile_name)
+        try: baseline_anchor=read_anchor(repo,profile_name)
         except Exception: baseline_anchor=None
         anchor=None
     else:
-        anchor=c_history.read_anchor(repo,profile_name)
+        anchor=read_anchor(repo,profile_name)
         baseline_anchor=anchor
     if mode != "full" and anchor is None: raise ScopeRejected("anchor-missing")
     changed=[] if mode=="full" else compute_changed(repo,anchor,snapshot,corpus,f["changes"]["diffGlobs"])
@@ -203,23 +204,24 @@ def compute_scope(repo, facts, profile_name, mode, profile_table):
     f=_facts(facts); corpus=compute_corpus(repo,f); snapshot=snapshot_worktree(repo,f,corpus)
     return compute_scope_from(repo,f,profile_name,mode,snapshot,corpus,profile_table)
 
-def select_scope(repo, facts, requested_profile, mode, table, *, call=None, history=None):
+def select_scope(repo, facts, requested_profile, mode, table, *, call=None, history=None, read_anchor=None):
     """Select the same profile-specific scope for audits and read-only previews."""
     from . import c_history
+    if read_anchor is None: read_anchor=c_history.read_anchor
     if call is None:
         def call(component, function, *args, **kwargs):
             return function(*args, **kwargs)
     corpus=call("C-SCOPE",compute_corpus,repo,facts)
     snapshot=call("C-SCOPE",snapshot_worktree,repo,facts,corpus)
     def scope_for(profile):
-        return call("C-SCOPE",compute_scope_from,repo,facts,profile,mode,snapshot,corpus,table,history=history)
+        return call("C-SCOPE",compute_scope_from,repo,facts,profile,mode,snapshot,corpus,table,history=history,read_anchor=read_anchor)
     if requested_profile is not None:
         return scope_for(requested_profile),requested_profile,"explicit"
     default=next(row["name"] for row in table if row["default"])
     scope=scope_for(default)
     proposed=scope["proposedProfile"]
     selected,source=proposed,"classifier"
-    if proposed!=default and mode!="full" and c_history.read_anchor(repo,proposed) is None:
+    if proposed!=default and mode!="full" and read_anchor(repo,proposed) is None:
         selected,source=default,"classifier-demoted"
     elif proposed!=default:
         scope=scope_for(proposed)

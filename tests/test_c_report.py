@@ -34,6 +34,15 @@ class ReportTests(unittest.TestCase):
  def test_nested_gate_result_is_rendered(self):
   text=c_report.render({"runId":"20260101T000000Z-x","profileName":"p","verdict":{"verdict":"REFUSED","reason":"config-drift","refusedChecks":["configHash"]}})
   self.assertIn("- reason: config-drift",text); self.assertIn("- refusedChecks: configHash",text)
+ def test_profile_selection_follows_profile_and_is_absent_without_plan_value(self):
+  facts = {"runId": "20260101T000000Z-x", "profileName": "p", "verdict": "CONSISTENT"}
+  baseline = c_report.render(facts)
+  self.assertNotIn("profileSelection:", baseline)
+  for source in ("explicit", "classifier", "classifier-demoted"):
+   with self.subTest(source=source):
+    text = c_report.render(facts | {"profileSelectionSource": source})
+    self.assertIn(f"- profile: p\n- profileSelection: {source}\n- resolvedBackendModel:", text)
+    self.assertEqual(text.split("## Run", 1)[0], baseline.split("## Run", 1)[0])
  def test_document_and_other_finding_counts_in_verdict_section(self):
   text = c_report.render({
    "runId": "20260101T000000Z-x",

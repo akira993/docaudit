@@ -1,14 +1,18 @@
 """Read-only scope and built-in project findings before an audit."""
 
-from . import c_check, c_scope
+from . import c_config, c_engine, c_io, c_profile
+from .profiles import PROFILE_TABLE
 
 
 def preview(repo_root, *, full=False, profile=None):
-    with c_scope.preview_context(repo_root, full=full, profile=profile) as (repo, scope, facts, plan):
-        project_layer = "L-PROJECT" in plan.enabledLayers
-        checks = []
-        if project_layer:
-            checks, _ = c_check._builtin({"repo": repo, "scope": scope, "config_facts": facts})
+    c_profile.validate_table(PROFILE_TABLE)
+    with c_io.RepoRoot(repo_root) as repo:
+        config = c_config.load_config(repo)
+        c_engine._check_tolerated_paths(repo, config)
+        c_profile.resolve(PROFILE_TABLE, profile, config.capability)
+        entry = c_engine._check_entry(repo, config, profile, "full" if full else "incremental", PROFILE_TABLE)
+        scope = entry.scope
+        project_layer = "L-PROJECT" in entry.plan.enabledLayers
         return {
             "profileName": scope["profileName"],
             "mode": scope["mode"],
@@ -16,7 +20,9 @@ def preview(repo_root, *, full=False, profile=None):
             "changed": [row["path"] for row in scope["changed"]],
             "impacted": scope["impacted"],
             "projectLayer": project_layer,
-            "checks": checks,
-            "projectChecksSkipped": len(facts["projectChecks"]) if project_layer else 0,
+            "checks": entry.checks,
+            "projectChecksSkipped": len(config.facts["projectChecks"]) if project_layer else 0,
             "warnings": scope["warnings"],
+            "entry": entry.notices,
+            "ignoredNotTolerated": entry.ignored,
         }

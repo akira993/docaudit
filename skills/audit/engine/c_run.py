@@ -192,6 +192,10 @@ def _append_abandoned(state_fd, run_id: str) -> None:
     c_io.append_line(state_fd, _journal_rel(run_id), json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n")
 
 
+def read_open_record(repo):
+    return _read_json(repo, f"{STATE_REL}/{_OPEN}")
+
+
 def _open_record(state_fd):
     value = _read_json(state_fd, _OPEN)
     if value is not None and (not isinstance(value, dict) or not isinstance(value.get("runId"), str)
@@ -204,7 +208,7 @@ def _write_lease_info(state_fd, run_id: str) -> None:
     _write_json(state_fd, _LEASE_INFO, {"pid": os.getpid(), "runId": run_id})
 
 
-def open_run(repo, profile_name: str) -> RunHandle:
+def open_run(repo, profile_name: str, *, run_id: str | None = None) -> RunHandle:
     state_fd = _state_fd(repo)
     mutex = -1
     lease_fd = -1
@@ -222,7 +226,7 @@ def open_run(repo, profile_name: str) -> RunHandle:
             _journal(state_fd, current["runId"], reject=True)
             _append(state_fd, current["runId"], "interrupted")
             raise RunRejected("run-interrupted-resume-required", current["runId"])
-        run_id = _run_id()
+        run_id = run_id or _run_id()
         run_dir_fd = c_io.ensure_dir_fd(state_fd, f"runs/{run_id}")
         os.close(run_dir_fd)
         held = _lease(state_fd)

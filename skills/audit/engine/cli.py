@@ -17,6 +17,7 @@ def parser() -> argparse.ArgumentParser:
     audit.add_argument("--accept-baseline", action="store_true")
     audit.add_argument("--profile", choices=profile_names())
     audit.add_argument("--ask-backend", action="store_true")
+    audit.add_argument("--no-precheck", action="store_true")
     audit.add_argument("--backend")
     audit.add_argument("--fast", action="store_true")
     audit.add_argument("--repo-root", default=os.environ.get("CLAUDE_PROJECT_DIR", os.getcwd()))
@@ -119,7 +120,8 @@ def main(argv=None) -> int:
             result = c_update.run(args)
         elif args.command == "audit":
             result = c_engine.run(args.repo_root, full=args.full, profile=args.profile, accept_baseline=args.accept_baseline,
-                                  backend=args.backend, fast=args.fast, ask_backend=args.ask_backend)
+                                  backend=args.backend, fast=args.fast, ask_backend=args.ask_backend,
+                                  no_precheck=args.no_precheck)
         elif args.abandon:
             c_run.abandon(args.repo_root, args.run_id)
             result = {"exitCode": 0, "nextAction": "done", "runId": args.run_id,
@@ -139,6 +141,8 @@ def main(argv=None) -> int:
     )
     if args.command == "migrate":
         output_fields += ("config", "counts", "inputs", "anchor", "runOpen")
+    if args.command == "audit":
+        output_fields += ("checks", "ignoredNotTolerated")
     if args.command == "update":
         output_fields += ("installed", "latest", "newer", "checkedAt", "source", "target", "targetCommit", "notes", "log", "diffstat", "from", "to", "installDir", "asideDir", "stagingDir", "checks", "notify")
     output = {key: result[key] for key in output_fields if key in result}
