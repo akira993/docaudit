@@ -269,15 +269,14 @@ before it must be nonempty; if the date is in a directory, the entire basename
 must be nonempty. Invalid values are `config-invalid:report.path`. The date
 comes from the run ID. If the unsuffixed name is occupied, the engine tries
 suffixes `_02` through `_1000` in order. Publication never replaces an existing
-file and returns a receipt with relative path, SHA-256, and publication time. If every report name is
-occupied at the start of `audit`, the engine refuses to open a run with
-status 3 and `path-exhausted`. If report-name exhaustion is detected inside
-an open run, the engine returns status 4 with `path-exhausted` and that run's
-`runId`, leaving the run open. Move an older report to free a name, then
-rerun the audit or resume the open run. At the start of `audit`, if the planned
-report directory or its closest existing parent lacks write or search
-permission, the refusal is `report-unwritable` (status 3). The check does
-not create a directory or try to write a file.
+file and returns a receipt with relative path, SHA-256, and publication time.
+Before opening a run, `audit` can exit 3 with `path-exhausted` or
+`report-unwritable`. See [CLI result and exit status](#cli-result-and-exit-status)
+for the conditions and their order. The check does not create a directory or
+try to write a file. If report-name exhaustion is detected inside an open run,
+the engine returns status 4 with `path-exhausted` and that run's `runId`,
+leaving the run open. Move an older report to free a name, then rerun the audit
+or resume the open run.
 
 Reports have fixed front matter fields `title`, `description`, `category`, plus
 `created`, `updated`, `version`, and `docaudit`, with sections Run, 対象,
@@ -601,10 +600,11 @@ it appends `verdict-intent` before exclusively publishing `verdict.json`.
 Pre-gate undecided reasons `backend-unavailable`, `anchor-missing`, `impact-limit`,
 `snapshot-too-large`, `corpus-unreadable`, `git-failed`, and
 `worktree-too-large` do not publish a report or verdict. Gate-time undecided
-outcomes do publish a report. Starting with 2.2.0, `audit` refuses to open a
-run (status 3) when the initial checks find `backend-unavailable`,
-`anchor-missing`, `snapshot-too-large`, or a worktree over the 200,000-entry
-or 4 GiB limit. In-run checks still apply on `resume` and when a condition
+outcomes do publish a report. Starting with 2.2.0, the initial checks can stop
+`audit` with status 3 and `backend-unavailable`, `anchor-missing`,
+`snapshot-too-large`, or `worktree-too-large` before it opens a run.
+See [CLI result and exit status](#cli-result-and-exit-status) for the conditions
+and their order. In-run checks still apply on `resume` and when a condition
 arises after the initial checks. The separate 64 MiB limit on
 `tree.before.json` still applies after a run opens. Scope calculation uses
 `corpus-unreadable:<path>` with the unreadable path. When `worktree.tolerateChangesIn` is non-empty,
@@ -656,22 +656,13 @@ overwrite a report. A `tmp-conflict` is recorded as undecided
 | `checks` | built-in findings from across the corpus, or an empty list when `projectLayer` is false |
 | `projectChecksSkipped` | number of configured project checks left unrun when `projectLayer` is true, otherwise 0 |
 | `warnings` | warnings from the scope calculation |
-| `entry` | list of objects with `reason` and a one-sentence `detail` for the four conditions below, or `[]` |
+| `entry` | list of objects with `reason` and a one-sentence `detail` for startup findings, or `[]` |
 | `ignoredNotTolerated` | sorted list of eligible Git-ignored paths outside `worktree.tolerateChangesIn`, or `[]` |
 
-`entry` lists these four conditions:
-
-1. `worktree-too-large`.
-2. Problems reading the audit state that would not already cause `precheck` to exit 3.
-3. Problems with the planned report location, including `report-unwritable`.
-4. `run-open` when an earlier run's recorded state is other than `closed`.
-   The detail gives its recorded state and run ID, without deciding whether
-   it is running or interrupted.
-
-Built-in findings remain in `checks`. `precheck` does not check backend
-availability. Existing refusals such as `snapshot-too-large`, incremental
-`anchor-missing`, `history-corrupt`, and invalid arguments retain their exit
-status and result format.
+`entry` can contain `run-open`, `path-exhausted`, `not-directory`,
+`symlink-component`, `not-regular`, `outside-repo`, `report-unwritable`, or
+`worktree-too-large`. See the initial checks below for which conditions produce
+these entries. Built-in findings remain in `checks`.
 
 `ignoredNotTolerated` contains only paths present at the initial check.
 Locations ineligible for `worktree.tolerateChangesIn` and paths inside excluded
@@ -712,36 +703,82 @@ run directory, history line, change to `run-open.json`, or report. Before 2.2.0
 the corresponding conditions could produce status 0 with `undecided`, status
 4 after opening a run, or `NEEDS_FIX` after verification.
 
-If multiple initial checks fail, `audit` returns the first reason in this order:
+`audit` checks `run-open.json` first. If it reads a JSON object with string
+fields `state` and `runId` and `state` is other than `closed`, it skips the
+initial checks and leaves the refusal to the run-opening code, which returns
+the same reasons as in 2.1.0, such as `run-awaiting-external`. For this
+condition `precheck` exits 0 and adds `run-open` to `entry`, with the recorded
+state and run ID in `detail`.
 
-1. Scope calculation: reading `history.jsonl`, then `snapshot-too-large`,
-   then reading the selected profile's anchor for an incremental audit
-   (`history-corrupt` or `anchor-missing`).
-2. `backend-unavailable`. With `--ask-backend`, no selectable backend remains.
-3. Report location, using the report path planner's existing reason (such
-   as `path-exhausted`, `not-directory`, `symlink-component`, `not-regular`,
-   or `outside-repo`), or `report-unwritable` if the planned location fails
-   the access check.
-4. Invalid `anchors/` directory for `--full`. Incremental audits report this
-   as `history-corrupt` in step 1. Full audits ignore malformed anchor files
-   during scope calculation. Only the selected profile's anchor file is checked
-   for incremental audits.
-5. `worktree-too-large`.
-6. `precheck-blocking`. Only plans with `L-PROJECT` can return it, so
-   `focused` cannot. The result includes `checks` with just the findings
-   marked `blocking: true` (broken links). The initial link checks in `audit`
-   and `precheck` accept a missing target only if it is `.claude/state/`,
-   `.claude/state/docaudit/`, its `anchors/` or `runs/` directory, its `lease`,
-   `lease.json`, `mutex`, or `run-open.json` file, or the report directory or one
-   of its parent directories. WARN and configured `projectChecks` do not
-   trigger this refusal.
+If `run-open.json` exists but cannot be read, or the value is not a JSON object
+with string `state` and `runId` fields, `audit` also skips the initial checks
+and leaves handling to the run-opening code, as in 2.1.0. The result depends on
+the failure, with observed results of status 3 and `journal-corrupt` or
+status 4 and `JSONDecodeError`. For this condition `precheck` exits 0 and adds
+no item to `entry` for the record. An absent `run-open.json` or a JSON object
+with string `state` and `runId` fields and `state` equal to `closed` lets the
+checks continue.
 
-Existing audit state read failures keep their original reason, including
-`history-corrupt`, `not-regular`, `symlink-component`, `not-directory`,
-`OSError`, and `PermissionError`. If an earlier run is recorded as open,
-`audit` defers to the existing open-run checks. `resume` skips the initial
-checks. `audit --no-precheck` skips only the initial built-in project checks.
-It leaves the checks inside the run in place and is accepted only by `audit`.
+After the `run-open.json` check, `audit` follows the order below. It reports
+the first refusal or skips the remaining checks when scope calculation fails
+as described in item 4. Each item also gives the corresponding `precheck`
+behavior:
+
+1. A symbolic link at `history.jsonl`, a `history.jsonl` file with mode
+   `000`, or corrupt contents produce `OSError`, `PermissionError`, or
+   `history-corrupt`, respectively. Both commands exit 3 with the same reason.
+2. If the corpus and change sources together exceed the snapshot entry limit,
+   both commands exit 3 with `snapshot-too-large`.
+3. For incremental scope calculation, `--profile` limits anchor reads to that
+   profile's file. With automatic profile selection, the commands check the
+   default profile's anchor and the anchor for the profile proposed by the
+   classifier. A corrupt or unreadable anchor file, or a directory at that
+   file's path, produces status 3 and `history-corrupt` for both commands.
+   That same result applies when `anchors/` is a symbolic link, a regular
+   file, or has mode `000`.
+   Both commands exit 3 with `anchor-missing` if the anchor for the profile
+   named by `--profile` is missing, or if the default profile's anchor is
+   missing during automatic selection. If only the proposed profile's anchor
+   is missing, both commands continue with the default profile. On success,
+   `precheck` exits 0 and returns that profile in `profileName`. An audit report
+   records `- profileSelection: classifier-demoted`.
+4. If scope calculation fails for a reason outside items 1–3, such as
+   `impact-limit` or `corpus-unreadable:<path>`, `audit` skips items 5–9 and
+   opens a run. It exits 0 with `undecided` and the scope failure reason,
+   recording one history line. An unavailable backend or a broken link does
+   not change this result. `precheck` exits 3 with the same scope failure reason.
+   For the earlier `corpus-unreadable:<path>` refusal when
+   `worktree.tolerateChangesIn` is nonempty, see the Pre-gate paragraph in
+   [Evidence ledger and deterministic gate](#evidence-ledger-and-deterministic-gate).
+5. After successful scope calculation, an unavailable backend makes `audit`
+   exit 3 with `backend-unavailable`.
+   `precheck` does not check backend availability or add it to `entry`.
+6. An unusable report location produces `path-exhausted`, `not-directory`,
+   `symlink-component`, `not-regular`, `outside-repo` for insufficient
+   permissions, or `report-unwritable`. `audit` exits 3 with the reason.
+   `precheck` exits 0 and includes the same reason in `entry`.
+7. With `--full`, an `anchors/` symbolic link, regular file, or directory
+   with mode `000` produces `symlink-component`, `not-directory`, or
+   `outside-repo`, respectively. `audit` exits 3 with the reason.
+   `precheck` exits 0 and includes the same reason in `entry`. If the
+   `anchors/` path is absent, the checks continue.
+8. Exceeding the worktree limit makes `audit` exit 3 with
+   `worktree-too-large`. `precheck` exits 0 and includes that reason in
+   `entry`.
+9. A blocking built-in finding in a plan with `L-PROJECT` makes `audit`
+   exit 3 with `precheck-blocking` and include the blocking findings in
+   `checks`. `precheck` exits 0 and includes the built-in findings in
+   `checks`, including any findings that are not blocking.
+
+The initial link checks in `audit` and `precheck` accept a missing target only
+if it is `.claude/state/`, `.claude/state/docaudit/`, its `anchors/` or `runs/`
+directory, its `lease`, `lease.json`, `mutex`, or `run-open.json` file, or the
+report directory or one of its parent directories. WARN and configured
+`projectChecks` do not trigger this refusal.
+
+`resume` skips the initial checks. `audit --no-precheck` skips only the initial
+built-in project checks. It leaves the checks inside the run in place and is
+accepted only by `audit`.
 
 The selected or default profile is checked against
 `enabledLayers` before the run opens and refused with
@@ -823,9 +860,11 @@ and `--ask-backend`, or with only one usable backend, the engine takes the
 first usable backend in the order Codex (`codex:gpt-6.1-sol`), agy
 (`agy:gemini-4-hydrogen-medium`), Claude Code agents
 (`workflow:claude-sonnet-5-5`). With
-`--backend`, only the named backend is considered. An unusable backend at
-the start of `audit` gives status 3 with `backend-unavailable`. If the check
-fails inside an open run, the result is still `undecided backend-unavailable`.
+`--backend`, only the named backend is considered. Before opening a run,
+`audit` can exit 3 with `backend-unavailable`. See
+[CLI result and exit status](#cli-result-and-exit-status) for the conditions
+and their order. If the check fails inside an open run, the result is still
+`undecided backend-unavailable`.
 
 
 ### Update commands and results
