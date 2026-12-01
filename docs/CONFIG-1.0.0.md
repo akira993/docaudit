@@ -623,7 +623,8 @@ tolerated, it adds `- 大目に見た作業木の変化: <count> 件` and, if an
 display, `- 大目に見た path（先頭 <k> 件）: <path1>, ...` for up to the first five.
 For `worktreeDiffIgnoredOnly: true`, it adds a guidance line with both
 remedies: list the ignored location in `worktree.tolerateChangesIn` or move the
-output outside the working tree.
+output outside the working tree. The line also points to `/docaudit:preflight`
+for selecting and configuring locations to tolerate.
 
 The gate refusal reason catalogue is `lock-lost`, `config-drift`, `seal-drift`,
 `evidence-tampered`, `layer-missing`, `layer-unexpected`,

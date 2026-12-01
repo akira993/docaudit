@@ -18,6 +18,7 @@ GUIDANCE = (
     "- 案内: 変化した path はすべて Git が無視する場所にありました。"
     "その場所を設定の worktree.tolerateChangesIn に書くか、"
     "書き出し先を作業木の外へ移すと、この拒否を避けられます。"
+    "`/docaudit:preflight` で、許容する場所を選んで設定できます。"
 )
 
 

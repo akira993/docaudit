@@ -2,7 +2,7 @@
 
 English: [PROMPTS.md](PROMPTS.md)
 
-Claude Code の中で docaudit を動かすための、コピーして使えるプロンプト集です。各例には期待される結果を添えているので、正常な結果と問題を見分けられます。`/docaudit:audit` のオプションは `--full`、`--accept-baseline`（`--full` と併用する場合だけ）、`--profile focused|standard|extended`、`--backend agy|codex|claude`、`--fast`（`--backend codex` と併用する場合だけ）、`--no-precheck`（run を開く前の組み込み検査だけを飛ばす）です。監査は報告専用です。監査前に `/docaudit:preflight` を実行すると、組み込み検査の所見が表示され、会話モデルが文書の修正案を作ります。承認した箇所だけを直し、検査を再実行します。`--deep` を加えると、修正の承認前に監査の判定基準でも影響対象の文書を読みます。
+Claude Code の中で docaudit を動かすための、コピーして使えるプロンプト集です。各例には期待される結果を添えているので、正常な結果と問題を見分けられます。`/docaudit:audit` のオプションは `--full`、`--accept-baseline`（`--full` と併用する場合だけ）、`--profile focused|standard|extended`、`--backend agy|codex|claude`、`--fast`（`--backend codex` と併用する場合だけ）、`--no-precheck`（run を開く前の組み込み検査だけを飛ばす）です。監査は報告専用です。監査前に `/docaudit:preflight` を実行すると、組み込み検査の所見が表示され、会話モデルが文書の修正案を作ります。`ignoredNotTolerated` の一覧から許容する場所も選べます。Git が場所の中身だけを無視し、場所そのものは無視していないときは、リポジトリ直下の `.gitignore` に足す規則と組で選びます。承認した変更だけを適用し、検査を再実行します。`--deep` を加えると、修正の承認前に監査の判定基準でも影響対象の文書を読みます。
 
 skill は位置引数の profile も受け付けます。`/docaudit:audit standard` は `/docaudit:audit --profile standard` と同じで、`focused`・`extended` も同様です。両方を指定するときは同じ値にする必要があり、異なると解析は終了値 2 で失敗します。どちらも指定しなければ profile は自動選択されます。
 
@@ -74,7 +74,7 @@ Codex CLI が利用可能性検査に合格し、`enabledLayers` が 7 層すべ
 直前の /docaudit:audit が outcome <null|undecided|REFUSED>、reason <reason> で終わった。plugin ディレクトリの docs/CONFIG-1.0.0.md を使って、インストール済みの docaudit でこの理由が何を意味するか説明し、anchor が動いたかどうかと、次に何を実行すべきかを教えて。file は変更しないで。
 ```
 
-期待: 説明と次の一手。2.2.0 から、入口の点検で `anchor-missing` か `worktree-too-large` が返ると、`audit` は run を開く前に終了値 3 で止まります。条件と確認順は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照してください。run の中で同じ条件に当たったときは引き続き `undecided` です。`precheck-blocking` なら `checks` を示し、指摘を直すか `--no-precheck` で続けるかを尋ねます。`report-unwritable` なら、権限を直すか書き込める場所に設定を変える手順を伝えます。`ignoredNotTolerated` があれば、Git が無視しており `worktree.tolerateChangesIn` に含まれない場所の案内として示します。よくある場合: `anchor-missing`（その run が profile を指定していた場合は位置引数または `--profile` で同じ profile を指定し、`--full` で実行）、`worktree-modified`（`worktreeDiff` を確認する。書込み元を止めて再実行するか、report に `worktreeDiffIgnoredOnly` の案内があれば、対象となる Git が無視する場所を `worktree.tolerateChangesIn` に書くか、書き出し先を作業木の外へ移す）、`worktree-too-large`（Git が無視する項目も含めて作業木の項目数を減らす。容量の上限に達した場合は、中身からハッシュ値を計算するファイルの容量を減らす。その後、再実行する）、`config-drift`（run 中に設定が変わった。再実行）、`run-awaiting-external` または `run-interrupted-resume-required`（前の run が開いたまま。例 8 を参照）。
+期待: 説明と次の一手。2.2.0 から、入口の点検で `anchor-missing` か `worktree-too-large` が返ると、`audit` は run を開く前に終了値 3 で止まります。条件と確認順は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照してください。run の中で同じ条件に当たったときは引き続き `undecided` です。`precheck-blocking` なら `checks` を示し、指摘を直すか `--no-precheck` で続けるかを尋ねます。`report-unwritable` なら、権限を直すか書き込める場所に設定を変える手順を伝えます。`ignoredNotTolerated` があれば、Git が無視しており `worktree.tolerateChangesIn` に含まれない場所の一覧を示し、`/docaudit:preflight` で許容する場所を選んで設定できると伝えます。よくある場合: `anchor-missing`（その run が profile を指定していた場合は位置引数または `--profile` で同じ profile を指定し、`--full` で実行）、`worktree-modified`（`worktreeDiff` を確認する。書込み元を止めて再実行するか、report に `worktreeDiffIgnoredOnly` の案内があれば、`/docaudit:preflight` で許容する場所を選んで設定するか、書き出し先を作業木の外へ移す）、`worktree-too-large`（Git が無視する項目も含めて作業木の項目数を減らす。容量の上限に達した場合は、中身からハッシュ値を計算するファイルの容量を減らす。その後、再実行する）、`config-drift`（run 中に設定が変わった。再実行）、`run-awaiting-external` または `run-interrupted-resume-required`（前の run が開いたまま。例 8 を参照）。
 
 ## 8. 開いたままの run を再開または放棄する
 

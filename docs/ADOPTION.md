@@ -2,7 +2,7 @@
 
 日本語版: [ADOPTION.ja.md](ADOPTION.ja.md)
 
-This guide takes a repository from "no audit" to "every change is checked against its documentation". It assumes docaudit 2.2.1 is installed as described in the [README](../README.md); the configuration reference is [CONFIG-1.0.0.md](CONFIG-1.0.0.md), and copy-paste prompts are in [PROMPTS.md](PROMPTS.md). The three skills' instruction files (`SKILL.md`) are written in Japanese.
+This guide takes a repository from "no audit" to "every change is checked against its documentation". It assumes docaudit 2.3.0 is installed as described in the [README](../README.md); the configuration reference is [CONFIG-1.0.0.md](CONFIG-1.0.0.md), and copy-paste prompts are in [PROMPTS.md](PROMPTS.md). The three skills' instruction files (`SKILL.md`) are written in Japanese.
 
 Commands in this guide use the engine path of the skills-dir install, `~/.claude/skills/docaudit/skills/audit/engine`. If you installed through the marketplace, substitute the engine path given in the README's install section.
 
@@ -43,7 +43,7 @@ On a replacement failure or handled interruption, the updater attempts to restor
 
 ## 2. Mental model
 
-docaudit compares Markdown documents with the code and configuration they describe and reports the documents that no longer match. An audit is report-only and writes only the report and run state under `.claude/state/docaudit/` inside the repository. The separate `/docaudit:preflight` skill edits only approved document fixes, and `/docaudit:update` manages the plugin install and settings.
+docaudit compares Markdown documents with the code and configuration they describe and reports the documents that no longer match. An audit is report-only and writes only the report and run state under `.claude/state/docaudit/` inside the repository. The separate `/docaudit:preflight` skill applies approved document fixes and worktree tolerance changes, and `/docaudit:update` manages the plugin install and settings.
 
 Five ideas explain everything else:
 
@@ -79,7 +79,7 @@ Create `.claude/docaudit.json`. Start from the minimal example in the README and
 
 Leave `enabledLayers` at `["L-SCOPE", "L-DOC", "L-PROJECT"]` unless you intend to run the `extended` profile (section 8). Keep `documentChecks.frontMatterFields` empty until documents follow that convention; `documentChecks.indexFiles` instead lists orphan-check link sources that need not exist (unreadable files count as empty). Without an explicit profile (positional or `--profile`), the default `standard` layers are checked before opening a run; if only `L-PROJECT` is missing, status 3 and `capability-missing:L-PROJECT` refuse it, so specify `--profile focused`. Unknown keys are rejected, so a typo fails validation with `config-invalid:<detail>` instead of being ignored.
 
-Commit the configuration. It is part of the repository's contract, and the engine seals its bytes into every run: changing the file while a run is open makes the run `REFUSED config-drift`. This refusal also occurs when the manifest has no `configHash` and the configuration file is readable.
+Commit the configuration. It is part of the repository's contract, and the engine seals its bytes into every run: changing the file while a run is open makes the run `REFUSED config-drift`. This refusal also occurs when the manifest has no `configHash` and the configuration file is readable. If the run stops before it seals the configuration and is continued with `resume`, the run seals the configuration as it is at that point, so earlier changes do not cause `config-drift`.
 
 If another tool generates files during an audit, you can optionally list their
 Git-ignored location under `worktree.tolerateChangesIn`: a trailing `/` names a
@@ -109,9 +109,10 @@ paths in `toleratedWorktreeChanges`. Only a rule-7 refusal with listed differing
 paths can set `worktreeDiffIgnoredOnly` to true: the gate must confirm that every
 refused path is ignored by Git and outside the sealed corpus and snapshot. If Git
 classification fails or path differences cannot be recovered, the flag and
-its report guidance are absent. When present, the report suggests two remedies:
-list the location in
-`worktree.tolerateChangesIn` or move the output outside the working tree.
+its report guidance are absent. When present, the report suggests listing the
+location in `worktree.tolerateChangesIn` or moving the output outside the
+working tree. It points to `/docaudit:preflight` for selecting and configuring
+locations to tolerate.
 Codex and agy runs with a nonempty list save `tree.before.json` for path-level
 classification after a restart. If the serialized snapshot exceeds 64 MiB,
 the run ends `undecided worktree-too-large`.
@@ -174,11 +175,11 @@ python3 ~/.claude/skills/docaudit/skills/audit/engine audit --full --profile sta
 
 For a read-only preview, run `python3 ~/.claude/skills/docaudit/skills/audit/engine scope --repo-root /path/to/repo`. It accepts `--full`, `--profile focused|standard|extended`, and `--repo-root` with the same defaults as `audit`, and uses the same configuration, anchor, history, and profile selection. It prints one JSON object in the `scope.json` structure, including `changed`, `impacted`, and per-document `provenance` such as `self` and `regression`. It opens no run, takes no lease or mutex, writes no repository, state, or report files or directories, invokes no model or external backend CLI, and performs no worktree integrity check. Success exits 0; calculation or configuration refusal exits 3 with the pre-run refusal JSON and `reason`.
 
-Run `python3 ~/.claude/skills/docaudit/skills/audit/engine precheck --repo-root /path/to/repo` to add built-in project findings to the same preview. It takes the same flags as `scope`, writes no state, and calls no model or external backend. If `projectLayer` is true, `checks` covers the corpus, including documents outside `impacted`, and `projectChecksSkipped` counts the configured checks it did not run. In Claude Code, `/docaudit:preflight` runs `precheck`, shows its findings, and uses the conversation model to propose document fixes. It applies only approved fixes and reruns `precheck`. Add `--deep` to also review the impacted documents against the audit verifier's criteria before approving fixes. Both modes finish without running `audit` or `resume` or writing to Git.
+Run `python3 ~/.claude/skills/docaudit/skills/audit/engine precheck --repo-root /path/to/repo` to add built-in project findings to the same preview. It takes the same flags as `scope`, writes no state, and calls no model or external backend. If `projectLayer` is true, `checks` covers the corpus, including documents outside `impacted`, and `projectChecksSkipped` counts the configured checks it did not run. In Claude Code, `/docaudit:preflight` runs `precheck`, shows its findings, and uses the conversation model to propose document fixes. It also lets you select locations listed in `ignoredNotTolerated` to tolerate. When Git ignores only a location's contents and not the location itself, preflight pairs the location with a rule in the root `.gitignore`. It applies only approved edits and reruns `precheck`. Add `--deep` to also review the impacted documents against the audit verifier's criteria before approving fixes. Neither mode runs `audit` or `resume`. Preflight can edit the root `.gitignore` with your approval and does not stage or commit changes.
 
 `precheck` can list these reasons in `entry`: `not-directory`, `not-regular`, `outside-repo`, `path-exhausted`, `report-unwritable`, `run-open`, `symlink-component`, or `worktree-too-large`. See [CLI result and exit status](CONFIG-1.0.0.md#cli-result-and-exit-status) for the conditions. Each item has `reason` and `detail`. An empty list means none were found. Built-in findings remain in `checks`.
 
-`ignoredNotTolerated` lists existing Git-ignored locations that are eligible for `worktree.tolerateChangesIn` and outside its configured locations. Paths inside ineligible directories are omitted. Directories end in `/` and represent their contents. This list is informational. `precheck` returns `[]` when the list is empty. `audit` includes the field in its final JSON only when it is nonempty, including on refusal or when asking you to choose a backend. The field is absent if `audit` stops before starting the initial checks, if it skips those checks because of the previous run's record (`run-open.json`), or on `resume`. Adding a location to `worktree.tolerateChangesIn` makes the worktree snapshot read all the bytes of its regular files and count them toward the 4 GiB limit.
+`ignoredNotTolerated` lists existing Git-ignored locations that are eligible for `worktree.tolerateChangesIn` and outside its configured locations. Paths inside ineligible directories are omitted. Directories end in `/` and represent their contents. This list is informational in the engine output. `/docaudit:preflight` uses it to propose tolerance settings when no run is open. `precheck` returns `[]` when the list is empty. `audit` includes the field in its final JSON only when it is nonempty, including on refusal or when asking you to choose a backend. The field is absent if `audit` stops before starting the initial checks, if it skips those checks because of the previous run's record (`run-open.json`), or on `resume`. Adding a location to `worktree.tolerateChangesIn` makes the worktree snapshot read all the bytes of its regular files and count them toward the 4 GiB limit.
 
 Preflight review and the audit's judgement are separate so that the audit can verify the corrected documents independently of preflight. Running both steps incurs the cost of model review against the audit criteria twice only when you choose `--deep`.
 
@@ -359,9 +360,16 @@ Starting with 2.2.0, `audit` can stop before opening a run with status 3 and `pr
 | `undecided workflow-adapter-unavailable` | `extended` with the documents verified through Claude Code agents and no usable Codex | make Codex usable |
 | `undecided codex-unavailable` | `extended` with the documents verified through agy and no usable Codex | make Codex usable |
 | `undecided abandoned` | the command's result line after successful abandonment; history records this only if no outcome exists, otherwise retaining the recorded outcome | run again |
-| `REFUSED worktree-modified` | an unaccepted working-tree change was found; `worktreeDiff` lists only refused paths | stop the writer and run again, list its ignored location in `worktree.tolerateChangesIn`, or move its output outside the working tree; follow the report guidance when `worktreeDiffIgnoredOnly` is true |
+| `REFUSED worktree-modified` | an unaccepted working-tree change was found; `worktreeDiff` lists only refused paths | stop the writer and run again, list its ignored location in `worktree.tolerateChangesIn`, or move its output outside the working tree; when `worktreeDiffIgnoredOnly` is true, the report points to `/docaudit:preflight` for selecting and configuring locations to tolerate |
 | `REFUSED config-drift` | `.claude/docaudit.json` changed during the run, or the manifest has no `configHash` while the configuration file is readable | run again |
 | other `REFUSED` reasons | the sealed run contract failed an integrity check (lease, seal, evidence hashes, layer set, backend, judgements, adversarial and claim consistency) | inspect `runs/<runId>/`; run again |
+
+### Plan your re-audits
+
+Run a small audit as soon as you write a document to catch errors.
+Use the audit before publication as a final check and run it with `--full` to cover every corpus document.
+Decide how many re-audits to run before you start.
+Read every FAIL in each report, since fixes can introduce new findings.
 
 ## 11. Troubleshooting
 

@@ -127,7 +127,7 @@ def render(facts):
         visible=[path for path in sorted(tolerated) if _safe_judgement_path(path)][:5]
         if visible: lines.append(f"- 大目に見た path（先頭 {len(visible)} 件）: {', '.join(visible)}")
     if facts.get("worktreeDiffIgnoredOnly") is True:
-        lines.append("- 案内: 変化した path はすべて Git が無視する場所にありました。その場所を設定の worktree.tolerateChangesIn に書くか、書き出し先を作業木の外へ移すと、この拒否を避けられます。")
+        lines.append("- 案内: 変化した path はすべて Git が無視する場所にありました。その場所を設定の worktree.tolerateChangesIn に書くか、書き出し先を作業木の外へ移すと、この拒否を避けられます。`/docaudit:preflight` で、許容する場所を選んで設定できます。")
     anchor = "前進条件を満たす" if facts.get("anchorEligible") else "前進条件を満たさない"
     if facts.get("anchorEligible") and facts.get("acceptBaseline") is True and facts.get("verdict")=="NEEDS_FIX":
         anchor = "前進条件を満たす（--accept-baseline による受理）"
