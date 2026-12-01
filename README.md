@@ -1,6 +1,6 @@
 # docaudit
 
-docaudit audits a repository's Markdown documentation against the code and configuration it describes, and tells you which documents no longer match. Run a report-only audit with `/docaudit:audit` or the Python engine. The Claude Code plugin also offers `/docaudit:preflight` for pre-audit fixes you approve and `/docaudit:update` for managing plugin versions.
+docaudit audits a repository's Markdown documentation against the code and configuration it describes, and tells you which documents no longer match. Run a report-only audit with `/docaudit:audit` or the Python engine. The Claude Code plugin also offers `/docaudit:preflight` for approved document fixes and worktree tolerance changes before an audit, and `/docaudit:update` for managing plugin versions.
 
 New to docaudit? Read [docs/ADOPTION.md](docs/ADOPTION.md) (日本語: [docs/ADOPTION.ja.md](docs/ADOPTION.ja.md)) for the full adoption guide, and [docs/PROMPTS.md](docs/PROMPTS.md) (日本語: [docs/PROMPTS.ja.md](docs/PROMPTS.ja.md)) for copy-paste prompts.
 
@@ -21,34 +21,34 @@ A run ends in one outcome: the verdicts `CONSISTENT` or `NEEDS_FIX`, or, when it
 
 Before upgrading to 2.0.0, use the earlier engine to finish every open run (a `.claude/state/docaudit/run-open.json` with `state` other than `closed`) or close it with `resume <runId> --abandon`. The worktree snapshot now records Git-ignored regular files differently and includes the top-level `.mdq/`. Resuming an older run after upgrading can give `REFUSED worktree-modified`. Codex and agy runs with an empty `worktree.tolerateChangesIn` save no `tree.before.json`, so `worktreeDiff` can be empty. A Claude Workflow run opened in 1.x and resumed in 2.0.0 can end `REFUSED request-drift` or `undecided external-incomplete` without advancing its anchor. The default verifier models are the same as in 1.9.0. Review any leftover `.mdq/` files before starting a new audit. To allow writes there during an audit, add `.mdq/` to Git's ignore rules and set `worktree.tolerateChangesIn: [".mdq/"]` if the directory meets the [configuration rules](docs/CONFIG-1.0.0.md#worktree-changes-made-by-other-tools).
 
-The plugin is installed as a "skills-dir" plugin: the tracked files of the release tag are placed under `~/.claude/skills/docaudit/`. If that directory already exists it is moved aside first, to `~/.claude/docaudit.before-2.2.1`, so that no files from another version remain. The backup must not stay under `~/.claude/skills/`: Claude Code loads every directory there as a plugin, and the backup carries the same plugin name, so it would be loaded instead of the new install. For the same reason the chain starts by checking that no `docaudit.*` entry exists under `~/.claude/skills/` (for example a backup made by the install procedure of an earlier release) and stops, before creating or changing anything, if one does or if that check cannot be completed; move every such entry out of `~/.claude/skills/` and run the chain again.
+The plugin is installed as a "skills-dir" plugin: the tracked files of the release tag are placed under `~/.claude/skills/docaudit/`. If that directory already exists it is moved aside first, to `~/.claude/docaudit.before-2.3.0`, so that no files from another version remain. The backup must not stay under `~/.claude/skills/`: Claude Code loads every directory there as a plugin, and the backup carries the same plugin name, so it would be loaded instead of the new install. For the same reason the chain starts by checking that no `docaudit.*` entry exists under `~/.claude/skills/` (for example a backup made by the install procedure of an earlier release) and stops, before creating or changing anything, if one does or if that check cannot be completed; move every such entry out of `~/.claude/skills/` and run the chain again.
 
 ```sh
 { [ ! -e ~/.claude/skills ] || [ "$(find ~/.claude/skills/ -maxdepth 1 -name 'docaudit.*' -print -quit && echo ok)" = ok ]; } \
   && SRC=$(mktemp -d) && TAR=$(mktemp) \
   && git clone https://github.com/akira993/docaudit "$SRC" \
   && { [ ! -e ~/.claude/skills/docaudit ] \
-       || { [ ! -e ~/.claude/docaudit.before-2.2.1 ] && mv ~/.claude/skills/docaudit ~/.claude/docaudit.before-2.2.1; }; } \
+       || { [ ! -e ~/.claude/docaudit.before-2.3.0 ] && mv ~/.claude/skills/docaudit ~/.claude/docaudit.before-2.3.0; }; } \
   && [ ! -e ~/.claude/skills/docaudit ] \
-  && git -C "$SRC" archive --format=tar -o "$TAR" v2.2.1 \
+  && git -C "$SRC" archive --format=tar -o "$TAR" v2.3.0 \
   && mkdir -p ~/.claude/skills/docaudit \
   && tar -x -f "$TAR" -C ~/.claude/skills/docaudit \
   && python3 ~/.claude/skills/docaudit/skills/audit/engine --version
 ```
 
-The last command prints `2.2.1`. The chain stops at the first step that fails, and an existing install is never overwritten in place. If it stops after the backup was made, `~/.claude/skills/docaudit` is either absent or holds an unverified copy: if it exists, rename it to a name that does not exist yet (for example `~/.claude/docaudit.unverified-2.2.1`) or delete it; then move `~/.claude/docaudit.before-2.2.1` back to `~/.claude/skills/docaudit`. If the backup name already exists from an earlier attempt, rename that older backup first.
+The last command prints `2.3.0`. The chain stops at the first step that fails, and an existing install is never overwritten in place. If it stops after the backup was made, `~/.claude/skills/docaudit` is either absent or holds an unverified copy: if it exists, rename it to a name that does not exist yet (for example `~/.claude/docaudit.unverified-2.3.0`) or delete it; then move `~/.claude/docaudit.before-2.3.0` back to `~/.claude/skills/docaudit`. If the backup name already exists from an earlier attempt, rename that older backup first.
 
-Start a new Claude Code session (or run `/reload-plugins`); `claude plugin list` then shows `docaudit@skills-dir` at version 2.2.1, and `/docaudit:audit`, `/docaudit:preflight`, and `/docaudit:update` are available.
+Start a new Claude Code session (or run `/reload-plugins`); `claude plugin list` then shows `docaudit@skills-dir` at version 2.3.0, and `/docaudit:audit`, `/docaudit:preflight`, and `/docaudit:update` are available.
 
 Alternatively, install through the plugin marketplace that this repository declares. Use one install method, not both: two enabled plugins with the same name have not been verified, so if `~/.claude/skills/docaudit` already exists, move it out of `~/.claude/skills/` first.
 
 ```sh
-claude plugin marketplace add akira993/docaudit@v2.2.1 \
+claude plugin marketplace add akira993/docaudit@v2.3.0 \
   && claude plugin install docaudit@akira-plugins \
-  && python3 ~/.claude/plugins/cache/akira-plugins/docaudit/2.2.1/skills/audit/engine --version
+  && python3 ~/.claude/plugins/cache/akira-plugins/docaudit/2.3.0/skills/audit/engine --version
 ```
 
-The last command prints `2.2.1`. Start a new Claude Code session (or run `/reload-plugins`); `claude plugin list` then shows `docaudit@akira-plugins` at version 2.2.1. If you installed this way, use that engine path wherever the commands below say `~/.claude/skills/docaudit/skills/audit/engine`. The path assumes the default configuration directory; if the last command fails, locate `skills/audit/engine` under your plugin cache and use that path instead.
+The last command prints `2.3.0`. Start a new Claude Code session (or run `/reload-plugins`); `claude plugin list` then shows `docaudit@akira-plugins` at version 2.3.0. If you installed this way, use that engine path wherever the commands below say `~/.claude/skills/docaudit/skills/audit/engine`. The path assumes the default configuration directory; if the last command fails, locate `skills/audit/engine` under your plugin cache and use that path instead.
 
 ## Updates and notifications
 
@@ -124,9 +124,9 @@ The engine's `audit` command also accepts the positional profile, for example `a
 
 To preview the documents before auditing, run `python3 ~/.claude/skills/docaudit/skills/audit/engine scope --repo-root /path/to/repo`. `scope` accepts `--full`, `--profile focused|standard|extended`, and `--repo-root` with the same defaults as `audit`; for profiles it accepts only `--profile`, not a positional argument; it uses the same configuration, anchor, history, and profile selection. It prints one JSON object with the `scope.json` structure, including `changed`, `impacted`, and each document's `provenance` (`self` and `regression` included). It opens no run, takes no lease or mutex, writes no repository, state, or report files or directories, invokes no model or external backend CLI, and performs no worktree integrity check. Success exits 0; a calculation or configuration refusal exits 3 with the pre-run refusal JSON and `reason`.
 
-For the same scope plus built-in project findings, run `python3 ~/.claude/skills/docaudit/skills/audit/engine precheck --repo-root /path/to/repo`. It takes the same flags as `scope` and also runs without opening a run, writing files, or calling a model. When the selected profile enables `L-PROJECT`, it runs the built-in checks across the corpus and counts configured `projectChecks` as skipped. In Claude Code, `/docaudit:preflight` runs `precheck`, shows its findings, and uses the conversation model to propose document fixes. It applies only the edits you approve and reruns `precheck`. Use `/docaudit:preflight --deep` to add a review against the audit verifier's criteria before approving fixes.
+For the same scope plus built-in project findings, run `python3 ~/.claude/skills/docaudit/skills/audit/engine precheck --repo-root /path/to/repo`. It takes the same flags as `scope` and also runs without opening a run, writing files, or calling a model. When the selected profile enables `L-PROJECT`, it runs the built-in checks across the corpus and counts configured `projectChecks` as skipped. In Claude Code, `/docaudit:preflight` runs `precheck`, shows its findings, and uses the conversation model to propose document fixes. It also lets you select locations listed in `ignoredNotTolerated` to tolerate. When Git ignores only a location's contents and not the location itself, preflight pairs the location with a rule in the root `.gitignore`. It applies only the edits you approve and reruns `precheck`. Use `/docaudit:preflight --deep` to add a review against the audit verifier's criteria before approving fixes.
 
-`precheck` can list these reasons in `entry`: `not-directory`, `not-regular`, `outside-repo`, `path-exhausted`, `report-unwritable`, `run-open`, `symlink-component`, or `worktree-too-large`. See [CLI result and exit status](docs/CONFIG-1.0.0.md#cli-result-and-exit-status) for the conditions. `ignoredNotTolerated` lists existing Git-ignored paths eligible for `worktree.tolerateChangesIn` that are outside its configured locations. The list is informational. `audit` includes it in the final JSON when it is nonempty. If you add a location, the worktree snapshot reads all bytes of its regular files and counts them toward the 4 GiB limit.
+`precheck` can list these reasons in `entry`: `not-directory`, `not-regular`, `outside-repo`, `path-exhausted`, `report-unwritable`, `run-open`, `symlink-component`, or `worktree-too-large`. See [CLI result and exit status](docs/CONFIG-1.0.0.md#cli-result-and-exit-status) for the conditions. `ignoredNotTolerated` lists existing Git-ignored paths eligible for `worktree.tolerateChangesIn` that are outside its configured locations. The list is informational in `precheck` and `audit`. `/docaudit:preflight` uses it to propose tolerance settings when no run is open. `audit` includes it in the final JSON when it is nonempty. If you add a location, the worktree snapshot reads all bytes of its regular files and counts them toward the 4 GiB limit.
 
 ## What you get
 

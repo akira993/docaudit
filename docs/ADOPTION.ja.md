@@ -2,7 +2,7 @@
 
 English: [ADOPTION.md](ADOPTION.md)
 
-このガイドは、リポジトリを「監査なし」から「変更のたびに文書との整合を確認する」状態まで導きます。docaudit 2.2.1 が [README](../README.md) の手順で install 済みであることを前提とし、設定の仕様は [CONFIG-1.0.0.md](CONFIG-1.0.0.md)（英語）、コピーして使えるプロンプトは [PROMPTS.ja.md](PROMPTS.ja.md) にあります。3 つの skill の指示ファイル（`SKILL.md`）は日本語です。
+このガイドは、リポジトリを「監査なし」から「変更のたびに文書との整合を確認する」状態まで導きます。docaudit 2.3.0 が [README](../README.md) の手順で install 済みであることを前提とし、設定の仕様は [CONFIG-1.0.0.md](CONFIG-1.0.0.md)（英語）、コピーして使えるプロンプトは [PROMPTS.ja.md](PROMPTS.ja.md) にあります。3 つの skill の指示ファイル（`SKILL.md`）は日本語です。
 
 このガイドのコマンドは skills-dir install の engine path `~/.claude/skills/docaudit/skills/audit/engine` を使います。marketplace 経由で install した場合は、README の install 節にある engine path に読み替えてください。
 
@@ -45,7 +45,7 @@ English: [ADOPTION.md](ADOPTION.md)
 
 ## 2. 考え方
 
-docaudit は Markdown 文書を、それが説明しているコードや設定と突き合わせ、合わなくなった文書を報告します。監査は報告専用で、リポジトリ内に書くのは report と `.claude/state/docaudit/` 配下の run 状態だけです。`/docaudit:preflight` は承認された箇所の文書を直し、`/docaudit:update` はプラグインのインストールと更新設定を扱います。
+docaudit は Markdown 文書を、それが説明しているコードや設定と突き合わせ、合わなくなった文書を報告します。監査は報告専用で、リポジトリ内に書くのは report と `.claude/state/docaudit/` 配下の run 状態だけです。`/docaudit:preflight` は承認された文書の修正と作業木の許容設定を適用し、`/docaudit:update` はプラグインのインストールと更新設定を扱います。
 
 次の 5 つの考え方で、残りはすべて説明できます。
 
@@ -81,7 +81,7 @@ docaudit は Markdown 文書を、それが説明しているコードや設定�
 
 `extended` profile を使う予定がなければ `enabledLayers` は `["L-SCOPE", "L-DOC", "L-PROJECT"]` のままにします（第 8 節）。`documentChecks.frontMatterFields` は文書が規約に従うまで空にしておきます。`documentChecks.indexFiles` は orphan 検査でリンク元と数える file の一覧で、file は存在しなくてもよく、読めない場合は空として扱われます。位置引数と `--profile` のどちらでも profile を指定しないと、既定の `standard` の層を run を開く前に照合し、`L-PROJECT` だけが足りなければ終了値 3・`capability-missing:L-PROJECT` で拒否されるため、`--profile focused` を指定します。未知のキーは拒否されるので、綴り間違いは無視されずに `config-invalid:<detail>` として検証に失敗します。
 
-設定は commit してください。設定はリポジトリの契約の一部で、engine はそのバイト列を毎回の run に封印します。run が開いている間に file を変えると、その run は `REFUSED config-drift` になります。manifest に `configHash` がなく、設定 file が読める場合も同じ拒否になります。
+設定は commit してください。設定はリポジトリの契約の一部で、engine はそのバイト列を毎回の run に封印します。run が開いている間に file を変えると、その run は `REFUSED config-drift` になります。manifest に `configHash` がなく、設定 file が読める場合も同じ拒否になります。ただし、run が設定を封印する前に中断して `resume` で再開したときは、再開時の設定を読み直して封印するので、それまでの変更では `config-drift` になりません。
 
 監査中に別のツールが file を生成する場合は、Git が無視する場所を任意で
 `worktree.tolerateChangesIn` に列挙できます。末尾が `/` ならそのディレクトリ、
@@ -106,8 +106,9 @@ snapshot に含まれず、その時点でも Git が無視する変化だけで
 なるのは、規則 7 で変化した path を列挙して拒否し、その拒否 path がすべて Git に
 無視され、封印した corpus と snapshot の外にあると gate が確認できた場合だけです。
 Git への確認が失敗した場合や path の差分を復元できない場合は、この印も report の
-案内も出ません。印がある場合、report は二つの回避策を案内します。場所を
-`worktree.tolerateChangesIn` に書くか、書き出し先を作業木の外へ移します。
+案内も出ません。印がある場合、report は場所を `worktree.tolerateChangesIn` に
+書くか、書き出し先を作業木の外へ移すよう案内します。report は、許容する場所を
+`/docaudit:preflight` で選んで設定できることも案内します。
 一覧が空でない Codex/agy の run は、別の process で再開した後も path ごとに
 判定できるよう `tree.before.json` を保存します。保存用の形式に変換した snapshot が
 64 MiB を超えると、run は `undecided worktree-too-large` で終わります。
@@ -170,13 +171,13 @@ python3 ~/.claude/skills/docaudit/skills/audit/engine audit --full --profile sta
 
 読み取り専用の下見には `python3 ~/.claude/skills/docaudit/skills/audit/engine scope --repo-root /path/to/repo` を実行します。`--full`・`--profile focused|standard|extended`・`--repo-root` を受け付け、既定値と設定・anchor・履歴・profile の選択は `audit` と同じです。`changed`・`impacted`・文書ごとの `provenance`（`self`・`regression` を含む）を、`scope.json` と同じ形の JSON 1 つとして出力します。run を開かず、lease・mutex を取らず、リポジトリ・state・report の file やディレクトリを作成・変更せず、モデルや外部の backend CLI を呼ばず、作業木の整合性を照合しません。計算できれば終了値 0、計算や設定の問題で拒否するときは run 開始前と同じ `reason` 付きの拒否 JSON と終了値 3 を返します。
 
-同じ範囲に組み込み検査の所見を加えるには、`python3 ~/.claude/skills/docaudit/skills/audit/engine precheck --repo-root /path/to/repo` を実行します。引数は `scope` と同じです。状態を書き込まず、モデルや外部の判定役も呼びません。`projectLayer` が true なら、`checks` には `impacted` の外も含む監査対象全体の所見が入り、`projectChecksSkipped` には実行を省いた設定済みの検査の件数が入ります。Claude Code で `/docaudit:preflight` を実行すると、`precheck` の所見を表示し、会話モデルが直し案を作ります。承認された箇所だけを直し、`precheck` を再実行します。`--deep` を加えると、修正の承認前に監査の判定基準でも影響対象の文書を読みます。どちらの手順でも `audit` と `resume` の実行や Git への書き込みは行いません。
+同じ範囲に組み込み検査の所見を加えるには、`python3 ~/.claude/skills/docaudit/skills/audit/engine precheck --repo-root /path/to/repo` を実行します。引数は `scope` と同じです。状態を書き込まず、モデルや外部の判定役も呼びません。`projectLayer` が true なら、`checks` には `impacted` の外も含む監査対象全体の所見が入り、`projectChecksSkipped` には実行を省いた設定済みの検査の件数が入ります。Claude Code で `/docaudit:preflight` を実行すると、`precheck` の所見を表示し、会話モデルが文書の直し案を作ります。`ignoredNotTolerated` の一覧から許容する場所も選べます。Git が場所の中身だけを無視し、場所そのものは無視していないときは、リポジトリ直下の `.gitignore` に足す規則と組で選びます。承認された変更だけを適用し、`precheck` を再実行します。`--deep` を加えると、修正の承認前に監査の判定基準でも影響対象の文書を読みます。どちらの手順でも `audit` と `resume` は実行しません。preflight は承認を受けてリポジトリ直下の `.gitignore` を編集できます。変更のステージへの追加や commit は行いません。
 
 先回り修正の読み取りと監査の判定を別々に行うのは、監査が先回り修正と独立に、修正後の文書を確かめるためです。監査の判定基準でモデルが文書を読む費用が先回り修正と監査の両方でかかるのは、`--deep` を選んだときだけです。
 
 `precheck` の `entry` に出る理由は `not-directory`、`not-regular`、`outside-repo`、`path-exhausted`、`report-unwritable`、`run-open`、`symlink-component`、`worktree-too-large` です。条件は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照してください。各項目には `reason` と `detail` が入ります。該当がなければ `[]` です。組み込み検査の所見は `checks` に入ります。
 
-`ignoredNotTolerated` は点検時に存在する Git が無視する場所の一覧です。`worktree.tolerateChangesIn` に追加できる場所のうち、設定にまだ含まれないものが並びます。設定できないディレクトリの中も挙げません。ディレクトリは末尾に `/` を付け、中の場所をまとめて示します。この一覧自体では監査は止まりません。`precheck` は該当がなければ `[]` を返します。`audit` は一覧が空でないときに、拒否や backend の質問を含む最終行の JSON にこの項目を加えます。`audit` が最初の点検を始める前に止まったとき、前の run の記録（`run-open.json`）が理由で点検を飛ばしたとき、`resume` では、この項目は出ません。設定に場所を追加すると、作業木の写しを作るときにその中の通常ファイルをすべて最後まで読み、読んだ容量を 4 GiB の上限に数えます。
+`ignoredNotTolerated` は点検時に存在する Git が無視する場所の一覧です。`worktree.tolerateChangesIn` に追加できる場所のうち、設定にまだ含まれないものが並びます。設定できないディレクトリの中も挙げません。ディレクトリは末尾に `/` を付け、中の場所をまとめて示します。この一覧自体では監査は止まりません。開いている run がなければ、`/docaudit:preflight` はこの一覧を許容設定の提案に使います。`precheck` は該当がなければ `[]` を返します。`audit` は一覧が空でないときに、拒否や backend の質問を含む最終行の JSON にこの項目を加えます。`audit` が最初の点検を始める前に止まったとき、前の run の記録（`run-open.json`）が理由で点検を飛ばしたとき、`resume` では、この項目は出ません。設定に場所を追加すると、作業木の写しを作るときにその中の通常ファイルをすべて最後まで読み、読んだ容量を 4 GiB の上限に数えます。
 
 ### backend を選ぶ
 
@@ -355,9 +356,16 @@ skill は前の session から残った run を回復しません。手作業か
 | `undecided workflow-adapter-unavailable` | 文書を Claude Code の agent 経由で検証する `extended` で、使える Codex がない | Codex を使えるようにする |
 | `undecided codex-unavailable` | 文書を agy 経由で検証する `extended` で、使える Codex がない | Codex を使えるようにする |
 | `undecided abandoned` | 放棄成功時の命令の結果行。履歴は結果が未記録の場合だけこれを記録し、記録済みならその結果を保つ | 再実行 |
-| `REFUSED worktree-modified` | 大目に見られない作業木の変化があり、`worktreeDiff` には拒否した path だけが並ぶ | 書込み元を止めて再実行するか、Git が無視する場所を `worktree.tolerateChangesIn` に書くか、書き出し先を作業木の外へ移す。`worktreeDiffIgnoredOnly` が true のときは report の案内を参照 |
+| `REFUSED worktree-modified` | 大目に見られない作業木の変化があり、`worktreeDiff` には拒否した path だけが並ぶ | 書込み元を止めて再実行するか、Git が無視する場所を `worktree.tolerateChangesIn` に書くか、書き出し先を作業木の外へ移す。`worktreeDiffIgnoredOnly` が true のときは、report が `/docaudit:preflight` で許容する場所を選んで設定できると案内する |
 | `REFUSED config-drift` | run 中に `.claude/docaudit.json` が変わった、または manifest に `configHash` がなく設定 file が読める | 再実行 |
 | その他の `REFUSED` | 封印された run の契約が整合性検査に失敗（lease・封印・証拠ハッシュ・層の集合・backend・judgement・adversarial と claim の整合性） | `runs/<runId>/` を確認して再実行 |
+
+### 再監査の進め方
+
+文書を書いた直後に小さな範囲で監査し、誤りを見つけます。
+公開前の監査は最終確認に使い、`--full` で監査対象の全件を調べます。
+再監査を何回行うかは、始める前に決めておきます。
+修正によって新しい指摘が出るため、毎回の report で FAIL を全件読みます。
 
 ## 11. 困ったとき
 
