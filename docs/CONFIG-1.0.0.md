@@ -920,7 +920,7 @@ and recovery steps are listed in [the adoption guide](ADOPTION.md#update-reasons
 ## Codex document adapter
 
 For `codex:<model>`, L-DOC checks impacted documents in path order with at most
-three attempts per document and four concurrent calls. Constants are a 2 MiB
+three attempts per document and eight concurrent calls. Constants are a 2 MiB
 output limit, 900 second document timeout, five second termination grace, and
 `medium` reasoning effort. The default model is `gpt-6.1-sol`; a Codex account
 that cannot use it fails every attempt, so the layer is incomplete with
@@ -1438,7 +1438,7 @@ validation failure. A title, finding `file`, rationale, or
 claim `evidenceFile` containing a local home/private path token or an
 email-shaped token is invalid. Each call is limited to 900 seconds.
 
-`L-ADVERSARIAL` makes one Codex assessment per impacted document, with up to four
+`L-ADVERSARIAL` makes one Codex assessment per impacted document, with up to eight
 documents in flight. Its prompt identifies the repository-relative document,
 provenance, and changed-path summary and asks for evidence-backed
 contradictions with code, configuration, other documents, section references,

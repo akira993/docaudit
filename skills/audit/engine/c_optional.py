@@ -16,7 +16,7 @@ from .deps import DEFAULT_CODEX_MODEL, AdapterResult
 
 MAX_ATTEMPTS = 3
 TIMEOUT_SEC = 900
-CONCURRENCY = 4
+CONCURRENCY = 8
 FINDING_SEVERITIES = {"critical", "high", "medium", "low"}
 SEVERITY = {"critical": "FAIL", "high": "FAIL", "medium": "WARN", "low": "INFO"}
 FINDING_SCHEMA = {
