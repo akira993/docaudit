@@ -206,7 +206,7 @@ class DispatchTests(unittest.TestCase):
             self.assertEqual([row[1]["callSeq"] for row in ctx["_records"]], [3, 4, 5])
             self.assertEqual([row[1]["outputBytes"] for row in ctx["_records"]], [14, 14, 14])
 
-    def test_ten_documents_use_four_workers_and_one_call_each(self):
+    def test_ten_documents_use_eight_workers_and_one_call_each(self):
         with tempfile.TemporaryDirectory() as directory:
             paths = tuple(f"docs/{index:02d}.md" for index in range(10)); ctx = context(Path(directory), paths)
             lock = threading.Lock(); active = 0; maximum = 0; calls = 0
@@ -220,7 +220,7 @@ class DispatchTests(unittest.TestCase):
                 finally:
                     with lock: active -= 1
             with mock.patch.object(c_dispatch.procs, "run_group", side_effect=concurrent_call): result = c_dispatch.adapter(ctx)
-            self.assertEqual((calls, maximum), (10, 4))
+            self.assertEqual((calls, maximum), (10, 8))
             self.assertEqual([row["path"] for row in result.judgements], sorted(paths))
             self.assertEqual(len(ctx["_records"]), 10)
             self.assertEqual(sorted(row[1]["callSeq"] for row in ctx["_records"]), list(range(1, 11)))

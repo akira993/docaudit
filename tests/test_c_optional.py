@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -258,6 +260,41 @@ class OptionalModelTests(unittest.TestCase):
             with mock.patch.object(c_optional.c_codex.procs, "run_group", side_effect=run):
                 result = c_optional.adversarial(ctx)
         self.assertEqual((result.status, result.reason, len(records)), ("incomplete", "backend-failed", 3))
+
+    def test_adversarial_ten_documents_use_eight_workers_and_return_sorted_findings(self):
+        paths = tuple(f"docs/{index:02d}.md" for index in reversed(range(10)))
+        with tempfile.TemporaryDirectory() as directory:
+            ctx = context(Path(directory), corpus=paths)
+            ctx["layer_id"] = "L-ADVERSARIAL"
+            lock = threading.Lock()
+            active = 0
+            maximum = 0
+
+            def run(argv, *, stdin_path, **kwargs):
+                nonlocal active, maximum
+                with lock:
+                    active += 1
+                    maximum = max(maximum, active)
+                try:
+                    target = Path(stdin_path).read_text(encoding="utf-8").splitlines()[1]
+                    path = target.removeprefix("Target document: ")
+                    time.sleep(0.1 if path == paths[-1] else 0.05)
+                    Path(argv[argv.index("-o") + 1]).write_text(
+                        json.dumps({"findings": [{"severity": "high", "title": "Example finding", "file": path}]}),
+                        encoding="utf-8",
+                    )
+                    return {"exit": 0, "timedOut": False, "cancelled": False, "durationMs": 1}
+                finally:
+                    with lock:
+                        active -= 1
+
+            with mock.patch.object(procs, "run_group", side_effect=run) as run_group:
+                result = c_optional.adversarial(ctx)
+
+        self.assertEqual(run_group.call_count, 10)
+        self.assertEqual(maximum, 8)
+        self.assertEqual(result.status, "complete")
+        self.assertEqual([row["path"] for row in result.findings], sorted(paths))
 
     def test_security_zero_and_mapped_findings_are_nonblocking(self):
         with tempfile.TemporaryDirectory() as directory:
