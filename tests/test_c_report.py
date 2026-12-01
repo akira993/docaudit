@@ -103,3 +103,65 @@ class ReportTests(unittest.TestCase):
   text=c_report.render({"runId":"20260101T000000Z-x","profileName":"p","verdict":"CONSISTENT","findings":[{"id":"x","severity":"WARN","summary":path+" "+mail}]})
   self.assertIn("- redacted: 2",text); self.assertIn("`<path>` `<email>`",text)
   self.assertFalse(any(x in text for x in c_report.FORBIDDEN_FRAGMENTS)); self.assertIsNone(c_report.EMAIL_RE.search(text))
+
+ def test_previous_judgement_follows_the_entire_document_summary(self):
+  prior = {
+   "runId": "20251231T000000Z-x", "ts": "2025-12-30T23:00:00Z",
+   "data": {"verdict": "WARN", "backendModel": "fixture:model",
+            "contentHash": "first-content", "changeSetHash": "first-changes"},
+  }
+  text = c_report.render({
+   "runId": "20260101T000000Z-x", "profileName": "p", "verdict": "CONSISTENT",
+   "changeSetHash": "current-changes",
+   "findings": [
+    {"path": "docs/a.md", "verdict": "PASS", "summary": "first\nsecond", "contentHash": "first-content"},
+    {"path": "docs/b.md", "verdict": "PASS", "summary": "matches", "contentHash": "current-content"},
+    {"path": "docs/c.md", "verdict": None, "summary": None},
+    {"id": "other-check", "severity": "WARN", "summary": "check warning"},
+   ],
+   "previousJudgements": {"docs/a.md": prior, "docs/b.md": prior},
+  })
+  section = text.split("## 所見\n", 1)[1].split("\n## 判定", 1)[0]
+  self.assertEqual(section.strip().splitlines(), [
+   "- docs/a.md: PASS first",
+   "second",
+   "  - 前回 20251231T000000Z-x（2025-12-30）の判定は WARN。判定役 fixture:model。中身は同じ、変更一覧は違う。",
+   "- docs/b.md: PASS matches",
+   "  - 前回 20251231T000000Z-x（2025-12-30）の判定は WARN。判定役 fixture:model。中身は違う、変更一覧は違う。",
+   "- docs/c.md:  None",
+   "  - 前回なし",
+   "- other-check: WARN check warning",
+  ])
+
+ def test_previous_judgement_reports_unknown_hashes_and_model(self):
+  text = c_report.render({
+   "runId": "20260101T000000Z-x", "profileName": "p", "changeSetHash": "current",
+   "findings": [{"path": "docs/a.md", "verdict": "PASS", "contentHash": None}],
+   "previousJudgements": {"docs/a.md": {
+    "runId": "20251231T000000Z-x", "ts": "2025-12-31T00:00:00Z",
+    "data": {"verdict": "PASS", "backendModel": 3, "contentHash": None, "changeSetHash": 4},
+   }},
+  })
+  self.assertIn("判定役 不明。中身は不明、変更一覧は不明。", text)
+
+ def test_previous_judgement_redaction_and_current_verdict_search(self):
+  path = "/" + "Users/" + "synthetic"
+  email = "person" + "@" + "example.invalid"
+  markers = (": PASS ", ": WARN ", ": FAIL ", ":  None")
+  text = c_report.render({
+   "runId": "20260101T000000Z-x", "profileName": "p", "changeSetHash": "same",
+   "findings": [{"path": "docs/a.md", "verdict": "PASS", "summary": email, "contentHash": "same"}],
+   "previousJudgements": {"docs/a.md": {
+    "runId": "20251231T000000Z-x", "ts": "2025-12-31T00:00:00Z",
+    "data": {"verdict": "FAIL", "contentHash": "same", "changeSetHash": "same",
+             "backendModel": path + "\n" + email + "\n" + "x".join(markers)},
+   }},
+  })
+  lines = text.split("## 所見\n", 1)[1].split("\n## 判定", 1)[0].splitlines()
+  previous = [line for line in lines if line.startswith("  - 前回")]
+  self.assertEqual(len(previous), 1)
+  self.assertIn("`<path>` `<email>`", previous[0])
+  self.assertIn("中身は同じ、変更一覧は同じ。", previous[0])
+  self.assertEqual([line for line in lines if any(marker in line for marker in markers)],
+                   ["- docs/a.md: PASS `<email>`"])
+  self.assertIn("- redacted: 3", lines)
