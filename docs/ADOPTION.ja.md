@@ -2,7 +2,7 @@
 
 English: [ADOPTION.md](ADOPTION.md)
 
-このガイドは、リポジトリを「監査なし」から「変更のたびに文書との整合を確認する」状態まで導きます。docaudit 2.3.0 が [README](../README.md) の手順で install 済みであることを前提とし、設定の仕様は [CONFIG-1.0.0.md](CONFIG-1.0.0.md)（英語）、コピーして使えるプロンプトは [PROMPTS.ja.md](PROMPTS.ja.md) にあります。3 つの skill の指示ファイル（`SKILL.md`）は日本語です。
+このガイドは、リポジトリを「監査なし」から「変更のたびに文書との整合を確認する」状態まで導きます。docaudit 2.4.0 が [README](../README.md) の手順で install 済みであることを前提とし、設定の仕様は [CONFIG-1.0.0.md](CONFIG-1.0.0.md)（英語）、コピーして使えるプロンプトは [PROMPTS.ja.md](PROMPTS.ja.md) にあります。3 つの skill の指示ファイル（`SKILL.md`）は日本語です。
 
 このガイドのコマンドは skills-dir install の engine path `~/.claude/skills/docaudit/skills/audit/engine` を使います。marketplace 経由で install した場合は、README の install 節にある engine path に読み替えてください。
 
@@ -31,7 +31,7 @@ English: [ADOPTION.md](ADOPTION.md)
 シェルからは engine に次の引数を渡します。
 
 - `update check` は取得先の最新の `vX.Y.Z` タグを調べ、インストール済みの版と比べます。
-- `update notify on|off` はセッション開始時の通知を有効または無効にします。有効にすると、取得先を確認するのは 24 時間に 1 回までです。取得に失敗した場合も 24 時間は再取得せず、新しい版が分かっている場合に通知します。
+- `update notify on|off` はセッション開始時の通知を有効または無効にします。有効にすると、前回の取得から 24 時間未満で取得先が同じときは、前回の成否にかかわらずタグの取得を省きます。記録に残る取得先は直前の 1 つだけなので、取得先を切り替えるとタグを取得します。新しい版が分かっている場合に通知します。
 - `update plan [--to vX.Y.Z]` で更新内容を確認し、`update apply --to vX.Y.Z` で指定の版に更新します。
 - `update rollback [--dry-run]` で前の版に戻します。`--dry-run` を指定すると戻せるかを確認できます。
 

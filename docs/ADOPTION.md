@@ -2,7 +2,7 @@
 
 日本語版: [ADOPTION.ja.md](ADOPTION.ja.md)
 
-This guide takes a repository from "no audit" to "every change is checked against its documentation". It assumes docaudit 2.3.0 is installed as described in the [README](../README.md); the configuration reference is [CONFIG-1.0.0.md](CONFIG-1.0.0.md), and copy-paste prompts are in [PROMPTS.md](PROMPTS.md). The three skills' instruction files (`SKILL.md`) are written in Japanese.
+This guide takes a repository from "no audit" to "every change is checked against its documentation". It assumes docaudit 2.4.0 is installed as described in the [README](../README.md); the configuration reference is [CONFIG-1.0.0.md](CONFIG-1.0.0.md), and copy-paste prompts are in [PROMPTS.md](PROMPTS.md). The three skills' instruction files (`SKILL.md`) are written in Japanese.
 
 Commands in this guide use the engine path of the skills-dir install, `~/.claude/skills/docaudit/skills/audit/engine`. If you installed through the marketplace, substitute the engine path given in the README's install section.
 
@@ -31,7 +31,7 @@ The hook checks the literal command text, so a model can bypass it. For example,
 From a shell, run the engine with:
 
 - `update check` to fetch the latest `vX.Y.Z` tag and compare it with the installed version.
-- `update notify on|off` to control the opt-in SessionStart hook. It fetches tags for the source at most once every 24 hours, including after a failed fetch, and notifies you when a newer version is known.
+- `update notify on|off` to control the opt-in SessionStart hook. The hook skips fetching tags if the last fetch attempt used the same source less than 24 hours ago, even if that attempt failed. The check records only the most recent attempt, so changing sources triggers a fetch. The hook notifies you when a newer version is known.
 - `update plan [--to vX.Y.Z]` to review a release, or `update apply --to vX.Y.Z` to install it.
 - `update rollback [--dry-run]` to restore the previous version or check whether that rollback is available.
 

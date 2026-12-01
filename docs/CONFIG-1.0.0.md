@@ -934,8 +934,10 @@ restoring the install, writing history, unavailable temporary storage
 invocation always exits 0 and prints either nothing
 or one hook JSON line with `systemMessage` and `hookSpecificOutput`
 (`hookEventName: SessionStart` and `additionalContext`). The hook is defined
-in `hooks/hooks.json`. When opted in, it fetches tags at most once per source
-in 24 hours, including after a failed fetch.
+in `hooks/hooks.json`. When opted in, the hook skips fetching tags if the last
+fetch attempt used the same source less than 24 hours ago, even if that attempt
+failed. The check records only the most recent attempt, so changing sources
+triggers a fetch.
 
 `notify`, `apply`, and `rollback` wait up to 15 seconds for the update lock.
 `check` and an enabled hook take the lock without waiting. `plan` and a
