@@ -69,6 +69,39 @@ def _finding_summary(value):
     claim=value.get("claim")
     if isinstance(claim,dict) and isinstance(claim.get("state"),str): summary += " [claim: "+claim["state"]+"]"
     return summary
+
+
+def _compare_hashes(current, previous):
+    if not isinstance(current, str) or not isinstance(previous, str):
+        return "不明"
+    return "同じ" if current == previous else "違う"
+
+
+def _previous_line(finding, previous, change_set_hash):
+    if previous is None:
+        return "  - 前回: 履歴を読めず"
+    path = finding.get("path")
+    row = previous.get(path) if isinstance(path, str) else None
+    if row is None:
+        return "  - 前回なし"
+    data = row["data"]
+    verdict = data.get("verdict")
+    if verdict not in ("PASS", "WARN", "FAIL"):
+        return "  - 前回: 履歴を読めず"
+    model = data.get("backendModel")
+    if not isinstance(model, str):
+        model = "不明"
+    content = _compare_hashes(finding.get("contentHash"), data.get("contentHash"))
+    changes = _compare_hashes(change_set_hash, data.get("changeSetHash"))
+    line = (
+        f"前回 {row['runId']}（{row['ts'][:10]}）の判定は {verdict}。"
+        f"判定役 {model}。中身は{content}、変更一覧は{changes}。"
+    )
+    # Keep history text on one line and out of the current-verdict search in present.md.
+    line = " ".join(line.splitlines())
+    return "  - " + re.sub(r": (?=(?:PASS|WARN|FAIL) | None)", "： ", line)
+
+
 def render(facts):
     date=_date(facts["runId"]); verdict,reason,refused_checks=_decision(facts)
     docaudit={"schema":REPORT_SCHEMA,"runId":facts["runId"],"profileName":facts["profileName"],"verdict":verdict}
@@ -100,16 +133,20 @@ def render(facts):
     finding_lines=[]; redacted=0
     document_counts = {"PASS": 0, "WARN": 0, "FAIL": 0, None: 0}
     other_count = 0
+    previous = facts.get("previousJudgements", {})
     for x in findings:
+        tail, count=redact(f"{x.get('verdict') or x.get('severity','')} {_finding_summary(x)}")
+        finding_lines.append(f"- {x.get('path') or x.get('id','')}: {tail}"); redacted+=count
         if "verdict" in x:
             document_verdict = x["verdict"]
             if document_verdict not in ("PASS", "WARN", "FAIL"):
                 document_verdict = None
             document_counts[document_verdict] += 1
+            line, count = redact(_previous_line(x, previous, facts.get("changeSetHash")))
+            finding_lines.append(line)
+            redacted += count
         else:
             other_count += 1
-        tail, count=redact(f"{x.get('verdict') or x.get('severity','')} {_finding_summary(x)}")
-        finding_lines.append(f"- {x.get('path') or x.get('id','')}: {tail}"); redacted+=count
     lines += ["",REPORT_SECTIONS[3]] + finding_lines
     if redacted: lines.append(f"- redacted: {redacted}")
     decision="判定できず" if verdict in {None,"undecided"} else str(verdict)

@@ -295,10 +295,38 @@ For example: `- baseline: 20261014T105421Z-c82d9b3f（判定役 codex:gpt-6-luna
 Runs sealed by engines before 1.5.0 have no baseline key and omit these lines
 when resumed.
 
-Before publication, each finding-line summary is redacted token by token: a token
-containing a forbidden outside-repository path fragment becomes `<path>`, and an
-email-address match becomes `<email>`. Placeholders are emitted in code spans so
-they remain visible in Markdown. When replacements occur, the finding
+Under `## 所見`, each document starts with `- <path>: <verdict> <summary>`.
+After all lines of the summary, the report adds one indented line:
+
+```text
+  - 前回 <runId>（<YYYY-MM-DD>）の判定は <PASS|WARN|FAIL>。判定役 <backendModel>。中身は<同じ|違う|不明>、変更一覧は<同じ|違う|不明>。
+```
+
+This is the last recorded `L-DOC` judgement for the same path and profile from a
+different run, selected by the highest history sequence number. The date comes
+from that history entry. The line reads `  - 前回なし` when there is no matching
+judgement, or `  - 前回: 履歴を読めず` when history cannot be read. A missing or
+non-string model is `不明`. Each comparison is `不明` if either hash is missing
+or is not a string. Findings without a document verdict field have no prior line.
+The history records only `L-DOC` judgements of PASS, WARN, or FAIL. The previous
+judgement can therefore predate an intervening run that stopped at the gate or
+recorded no verdict for that document.
+
+The change-list comparison uses `changeSetHash`. Full runs hash the snapshot of
+the corpus and files covered by `changes.diffGlobs`. Incremental runs hash the
+anchor snapshot digest and the list of changes. The comparison always shows
+`違う` between full and incremental runs with known hashes. Between full runs,
+a change to any file in the snapshot produces `違う` for every document.
+Read the run ID and date to see how old the comparison is. A verdict can change
+while the document stays the same if the code it is checked against changes.
+When both comparisons show `同じ` and the verdict changes, consider a possible
+judgement error.
+
+Before publication, each finding-line summary and prior-judgement line is
+redacted token by token. A token containing a forbidden outside-repository path
+fragment becomes `<path>`, and an email-address match becomes `<email>`.
+Placeholders are emitted in code spans so they remain visible in Markdown.
+When replacements occur, the finding
 section adds exactly one `- redacted: N` line. Engine-managed fields, including
 headers, paths, reasons, and refused checks, are not redacted; an unsafe value
 there still fails the whole report closed. A repository-relative path that itself

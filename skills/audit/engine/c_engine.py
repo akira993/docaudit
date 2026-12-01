@@ -677,7 +677,7 @@ def _gate(repo, handle, dependencies, journal, manifest, ledger, scope, plan, ca
 def _findings(ledger):
     adapter_rows = [row for row in ledger if row.get("kind") == "adapter-result"]
     judgements = [
-        {key: item.get(key) for key in ("path", "verdict", "summary")}
+        {key: item.get(key) for key in ("path", "verdict", "summary", "contentHash")}
         for row in adapter_rows
         for item in row.get("data", {}).get("judgements", ())
     ]
@@ -702,7 +702,7 @@ def _metrics(ledger, scope, manifest, outcome, timeline, measured_at, journal):
     }
 
 
-def _render(handle, dependencies, journal, manifest, scope, verdict, ledger, timeline):
+def _render(repo, handle, dependencies, journal, manifest, scope, verdict, ledger, timeline):
     event = _event(journal, "rendered")
     raw = _read_optional(handle.state_dir_fd, handle.run_id, "report.rendered.md")
     if event is not None:
@@ -715,6 +715,19 @@ def _render(handle, dependencies, journal, manifest, scope, verdict, ledger, tim
     facts.update(manifest)
     facts.update(verdict)
     facts["findings"] = _findings(ledger)
+    try:
+        previous = {}
+        # The history reader returns rows in ascending seq order.
+        for row in c_history.read_history(repo):
+            if row["kind"] != "judgement" or row["runId"] == handle.run_id:
+                continue
+            data = row["data"]
+            path = data.get("path")
+            if data.get("profileName") == manifest["profileName"] and isinstance(path, str):
+                previous[path] = row
+    except (c_history.HistoryRejected, c_run.RunRejected, c_io.IoRejected, OSError):
+        previous = None
+    facts["previousJudgements"] = previous
     facts["anchorEligible"] = verdict.get("verdict") == "CONSISTENT" or _baseline_eligible(manifest, verdict)
     outcome = verdict.get("verdict") or verdict.get("outcome", "undecided")
     metrics = _metrics(ledger, scope, manifest, outcome, timeline, _stamp(dependencies), journal)
@@ -1281,7 +1294,7 @@ def _after_seal(repo, handle, guard, dependencies, journal, config, scope, plan,
         _finish_close(handle, dependencies, journal)
         return _next(0, "done", handle.run_id, "undecided", reason)
     try:
-        text = _render(handle, dependencies, journal, manifest, scope, verdict, ledger, timeline)
+        text = _render(repo, handle, dependencies, journal, manifest, scope, verdict, ledger, timeline)
         receipt = _publish(repo, handle, dependencies, journal, manifest, text, timeline)
     except (ValueError, EngineRejected, c_report.ReportPublishFailed, c_io.IoRejected) as exc:
         detail = getattr(exc, "reason", str(exc))

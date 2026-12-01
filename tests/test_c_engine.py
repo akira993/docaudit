@@ -212,6 +212,77 @@ def _assert_success(case: unittest.TestCase, result: dict) -> None:
 
 
 class EngineAcceptanceTests(unittest.TestCase):
+    def test_two_runs_show_the_first_run_as_previous(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            init_repo(root)
+            first = _engine().run(root, full=True, profile="standard", deps=_deps())
+            self.assertEqual(first["outcome"], "CONSISTENT")
+            first_text = (root / first["reportPath"]).read_text(encoding="utf-8")
+            self.assertEqual(first_text.count("  - 前回なし\n"), 2)
+
+            second = _engine().run(root, full=True, profile="standard", deps=_deps())
+            self.assertEqual(second["outcome"], "CONSISTENT")
+            second_text = (root / second["reportPath"]).read_text(encoding="utf-8")
+            self.assertEqual(second_text.count(f"  - 前回 {first['runId']}（2026-01-01）の判定は PASS。"), 2)
+            self.assertEqual(second_text.count("中身は同じ、変更一覧は同じ。"), 2)
+            self.assertNotIn(f"  - 前回 {second['runId']}", second_text)
+
+    def test_previous_judgement_uses_last_matching_history_sequence(self):
+        with tempfile.TemporaryDirectory() as directory, contextlib.ExitStack() as stack:
+            root = Path(directory)
+            init_repo(root)
+            reader = None
+
+            def after_gate(context):
+                nonlocal reader
+                data = {"path": "docs/a.md", "profileName": "standard", "verdict": "WARN"}
+                rows = [
+                    ("older", "judgement", data, "2025-12-31"),
+                    ("previous", "judgement", data, "2025-12-30"),
+                    ("other-profile", "judgement", dict(data, profileName="focused"), "2025-12-31"),
+                    ("other-kind", "flip", data, "2025-12-31"),
+                    (context["runId"], "judgement", data, "2026-01-01"),
+                    ("other-document", "judgement", dict(data, path="docs/c.md"), "2025-12-31"),
+                ]
+                reader = stack.enter_context(mock.patch.object(c_history, "read_history", return_value=iter([
+                    {"seq": seq, "runId": run_id, "kind": kind, "data": item, "ts": f"{day}T00:00:00Z"}
+                    for seq, (run_id, kind, item, day) in enumerate(rows, 1)
+                ])))
+
+            result = _engine().run(root, full=True, profile="standard", deps=_deps(hooks={"gated": after_gate}))
+            self.assertEqual(result["outcome"], "CONSISTENT")
+            reader.assert_called_once()
+            report = (root / result["reportPath"]).read_text(encoding="utf-8")
+            self.assertEqual([line for line in report.splitlines() if line.startswith("  - 前回")], [
+                "  - 前回 previous（2025-12-30）の判定は WARN。判定役 不明。中身は不明、変更一覧は不明。",
+                "  - 前回なし",
+            ])
+
+    def test_report_history_read_errors_preserve_run_outcome(self):
+        from skills.audit.engine import c_run
+
+        errors = (
+            c_history.HistoryRejected("history-corrupt"),
+            c_run.RunRejected("mutex-timeout"),
+            c_io.IoRejected("not-regular", c_history.HISTORY_REL),
+            OSError(errno.EIO, "history read failed"),
+        )
+        for error in errors:
+            with self.subTest(error=type(error).__name__), tempfile.TemporaryDirectory() as directory:
+                with contextlib.ExitStack() as stack:
+                    root = Path(directory)
+                    init_repo(root)
+
+                    def after_gate():
+                        stack.enter_context(mock.patch.object(c_history, "read_history", side_effect=error))
+
+                    result = _engine().run(root, full=True, profile="standard", deps=_deps(hooks={"gated": after_gate}))
+                self.assertEqual((result["outcome"], result["exitCode"]), ("CONSISTENT", 0))
+                report = (root / result["reportPath"]).read_text(encoding="utf-8")
+                self.assertEqual(report.count("  - 前回: 履歴を読めず\n"), 2)
+                self.assertEqual(sum(row["kind"] == "judgement" for row in _history(root)), 2)
+
     def test_legacy_mdq_tree_snapshot_refuses_on_resume_and_a_new_run_completes(self):
         """T-E: an old Workflow tree snapshot is refused on resume after the upgrade."""
         with tempfile.TemporaryDirectory() as directory:
@@ -826,6 +897,30 @@ class EngineAcceptanceTests(unittest.TestCase):
 
 
 class EngineRecoveryTests(unittest.TestCase):
+    def test_resume_reuses_rendered_report_after_history_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            init_repo(root)
+
+            def stop_after_render():
+                raise InjectedStop("render complete")
+
+            with self.assertRaises(InjectedStop):
+                _engine().run(root, full=True, profile="standard", deps=_deps(hooks={"rendered": stop_after_render}))
+            run_id = _run_id(root)
+            report = (_run_dir(root, run_id) / "report.rendered.md").read_bytes()
+            self.assertEqual(report.count("  - 前回なし\n".encode()), 2)
+            c_history.record_judgements(root, "previous", [{
+                "path": "docs/a.md", "profileName": "standard", "verdict": "WARN",
+                "ts": "2025-12-31T00:00:00Z",
+            }])
+
+            with mock.patch.object(c_history, "read_history", wraps=c_history.read_history) as reader:
+                result = _engine().resume(root, run_id, deps=_deps())
+            reader.assert_called_once()  # Resume reads history for the run outcome only.
+            self.assertEqual(result["outcome"], "CONSISTENT")
+            self.assertEqual((root / result["reportPath"]).read_bytes(), report)
+
     def test_gate_detects_last_layer_evidence_changed_in_same_process(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
