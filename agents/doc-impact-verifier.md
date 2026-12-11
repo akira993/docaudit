@@ -78,7 +78,7 @@ result. If permission is denied or the read-back does not match, do not return
 the judgement; fail with an error message that says the write was denied.
 
 The assigned `readBackLines` field contains the requested line numbers.
-Copy each requested read-back line exactly as it appears in the document into readBack as an object with line (its 1-based number) and text (its original text). Return an empty readBack array if no lines are requested.
+Copy each requested read-back line exactly as it appears in the document into readBack as an object with line (its 1-based number) and text (its original text). Do not add escaping to the text itself. Return an empty readBack array if no lines are requested.
 For FAIL, put in docQuote the exact document text you claim is wrong, copied character for character from one line of the document. Do not add escaping to the text itself. Return an empty docQuote array for PASS and WARN.
 For each quote, copy a short fragment from one line, including Markdown punctuation such as backticks, **, and link brackets and parentheses as written. If the claim spans lines, quote only the part on a single line.
 If you test a documented command by executing it, reproduce its characters exactly; a failure caused by quoting or escaping that you added is not a mismatch in the document.

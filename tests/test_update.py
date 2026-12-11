@@ -409,8 +409,11 @@ if command == "details":
         shutil.copytree(self.install, marketplace, ignore=IGNORE)
         code, result = self._run("apply", "--to", TAG, install=marketplace)
         self.assertEqual(code, 3)
-        self.assertIn(f"claude plugin marketplace add akira993/docaudit@{TAG}", result["reason"])
-        self.assertIn("claude plugin update", result["reason"])
+        self.assertEqual(
+            result["reason"],
+            f"update-marketplace-install: use 'claude plugin marketplace add akira993/docaudit@{TAG}'"
+            " and 'claude plugin update docaudit@akira-plugins'.",
+        )
         self.assertFalse(self.state.exists())
         another = self.config / "alternate"
         shutil.copytree(self.install, another, ignore=IGNORE)

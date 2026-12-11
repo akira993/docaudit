@@ -105,7 +105,7 @@ def _check_install(requested, install_dir, state, target=None):
             tag = target or "<tag>"
             raise UpdateError(
                 f"update-marketplace-install: use 'claude plugin marketplace add "
-                f"akira993/docaudit@{tag}' and 'claude plugin update'.",
+                f"akira993/docaudit@{tag}' and 'claude plugin update docaudit@akira-plugins'.",
                 3, installDir=str(install_dir),
             )
     if os.path.lexists(install_dir / ".git"):
