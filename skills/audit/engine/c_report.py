@@ -136,9 +136,9 @@ def render(facts):
             _, reason, path = warning.split(":", 2)
             path, count = redact(path)
             path = " ".join(path.splitlines())
-            # Keep skipped paths out of the finding search in present.md.
-            path = re.sub(r"(^|: )(PASS|WARN|FAIL) ", r"\1\2&#32;", path)
-            lines.append(f"- skipped: {path} ({reason})")
+            # Keep skipped rows out of the finding search in present.md.
+            line = re.sub(r": (PASS|WARN|FAIL) ", r": \1&#32;", f"- skipped: {path} ({reason})")
+            lines.append(line.replace(":  None", ": &#32;None"))
             redacted += count
     finding_lines=[]
     document_counts = {"PASS": 0, "WARN": 0, "FAIL": 0, None: 0}

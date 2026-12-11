@@ -174,6 +174,33 @@ class CorpusSkipTests(unittest.TestCase):
             "heuristic-skip:docs/x.md", "impact-outside-corpus:docs/y.md", "heuristic-saturation",
         ])).encode(), before)
 
+    def test_skipped_report_rows_do_not_match_finding_search(self):
+        words = ("PASS", "WARN", "FAIL", "None")
+        names = [name for word in words for name in
+                 (f"{word} first.md", f"docs/x: {word} middle.md", f"docs/x: {word}", word)]
+        names.extend((" None.md", "docs/x:  None.md", "docs/first:part:\nWARN second.md"))
+        ordinary = ("docs/b.md", "docs/a b.md", "docs/x:y.md", "docs/WARN.md")
+        markers = (": PASS ", ": WARN ", ": FAIL ", ":  None")
+        facts = {"runId": "20260101T000000Z-x", "profileName": "standard", "verdict": "CONSISTENT"}
+        for name in (*names, *ordinary):
+            with self.subTest(name=name):
+                report = c_report.render(dict(facts, warnings=[f"corpus-skipped:symlink-component:{name}"]))
+                rows = _skipped_lines(report)
+                self.assertEqual(len(rows), 1)
+                section = report.split("\n## 対象\n", 1)[1].split("\n## 所見\n", 1)[0]
+                for marker in markers:
+                    self.assertNotIn(marker, section)
+                if name in ordinary:
+                    self.assertEqual(rows, [f"- skipped: {name} (symlink-component)"])
+
+    def test_skipped_report_rows_follow_warning_order(self):
+        paths = ("docs/a.md", "docs/c.md")
+        report = c_report.render({
+            "runId": "20260101T000000Z-x", "profileName": "standard", "verdict": "CONSISTENT",
+            "warnings": [f"corpus-skipped:symlink-component:{path}" for path in paths],
+        })
+        self.assertEqual(_skipped_lines(report), [f"- skipped: {path} (symlink-component)" for path in paths])
+
     def resume_after(self, stage):
         def stop(*_args):
             raise InjectedStop(stage)
