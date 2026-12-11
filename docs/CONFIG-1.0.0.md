@@ -284,8 +284,9 @@ Before opening a run, `audit` can exit 3 with `path-exhausted`,
 for the conditions and their order. The check does not create a directory or
 try to write a file. If report-name exhaustion is detected inside an open run,
 the engine returns status 4 with `path-exhausted` and that run's `runId`,
-leaving the run open. Move an older report to free a name, then rerun the audit
-or resume the open run.
+leaving the run open. For `path-exhausted`, move an older report to free a name.
+After status 3, rerun `audit`. After status 4, use `resume` with the returned
+`runId`.
 
 Reports have fixed front matter fields `title`, `description`, `category`, plus
 `created`, `updated`, `version`, and `docaudit`, with sections Run, 対象,
