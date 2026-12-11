@@ -2,7 +2,7 @@
 
 English: [ADOPTION.md](ADOPTION.md)
 
-このガイドは、リポジトリを「監査なし」から「変更のたびに文書との整合を確認する」状態まで導きます。docaudit 2.4.0 が [README](../README.md) の手順で install 済みであることを前提とし、設定の仕様は [CONFIG-1.0.0.md](CONFIG-1.0.0.md)（英語）、コピーして使えるプロンプトは [PROMPTS.ja.md](PROMPTS.ja.md) にあります。3 つの skill の指示ファイル（`SKILL.md`）は日本語です。
+このガイドは、リポジトリを「監査なし」から「変更のたびに文書との整合を確認する」状態まで導きます。docaudit 2.4.1 が [README](../README.md) の手順で install 済みであることを前提とし、設定の仕様は [CONFIG-1.0.0.md](CONFIG-1.0.0.md)（英語）、コピーして使えるプロンプトは [PROMPTS.ja.md](PROMPTS.ja.md) にあります。3 つの skill の指示ファイル（`SKILL.md`）は日本語です。
 
 このガイドのコマンドは skills-dir install の engine path `~/.claude/skills/docaudit/skills/audit/engine` を使います。marketplace 経由で install した場合は、README の install 節にある engine path に読み替えてください。
 
@@ -31,7 +31,7 @@ English: [ADOPTION.md](ADOPTION.md)
 シェルからは engine に次の引数を渡します。
 
 - `update check` は取得先の最新の `vX.Y.Z` タグを調べ、インストール済みの版と比べます。
-- `update notify on|off` はセッション開始時の通知を有効または無効にします。有効にすると、前回の取得から 24 時間未満で取得先が同じときは、前回の成否にかかわらずタグの取得を省きます。記録に残る取得先は直前の 1 つだけなので、取得先を切り替えるとタグを取得します。新しい版が分かっている場合に通知します。
+- `update notify on|off` はセッション開始時の通知を有効または無効にします。通知が有効なとき、セッション開始時の hook か `update check` による前回の取得から 24 時間未満で取得先が同じなら、前回の成否にかかわらずタグの取得を省きます。記録に残る取得先は直前の 1 つだけなので、取得先を切り替えるとタグを取得します。新しい版が分かっている場合に通知します。
 - `update plan [--to vX.Y.Z]` で更新内容を確認し、`update apply --to vX.Y.Z` で指定の版に更新します。
 - `update rollback [--dry-run]` で前の版に戻します。`--dry-run` を指定すると戻せるかを確認できます。
 
@@ -41,7 +41,7 @@ English: [ADOPTION.md](ADOPTION.md)
 
 入れ替える前に、`apply` は準備したファイルをタグが示す Git のツリーと照合します。`apply` と `--dry-run` なしの `rollback` はどちらも候補の版とプラグイン名を確かめ、準備先とインストール先が同じファイルシステムにあることを確かめます。Claude CLI が使えれば `claude plugin validate` も実行します。入れ替え後はインストール済みの版を確認します。既定の skills-dir インストールで Claude CLI が使える場合は、プラグイン一覧を確認し、`claude plugin details` の表示から audit skill を探します。この命令には `--json` がありません。表示形式が変わり、`Skills` の行から audit skill を読み取れなくなると、検証に失敗して元の版への復元を試みます。
 
-入れ替えが失敗した場合や、処理中に検知できる中断が起きた場合は、元の版への復元を試みます。更新の記録先は `${CLAUDE_CONFIG_DIR:-~/.claude}/docaudit-update/` です。[設定リファレンス](CONFIG-1.0.0.md#update-state)にファイルの一覧があります。自動復元が終わらなかった場合は、`history.jsonl` で該当する `started` の行を探してください。`installDir` が埋まっていれば、そのディレクトリを先に `skills/` の外にある空きパスへ移します。次に `asideDir` を `installDir` に移し、engine の `--version` で戻った版を確認してください。
+入れ替えが失敗した場合や、処理中に検知できる中断が起きた場合は、元の版への復元を試みます。更新の記録先は `${CLAUDE_CONFIG_DIR:-~/.claude}/docaudit-update/` です。[設定リファレンス](CONFIG-1.0.0.md#update-state)にファイルの一覧があります。自動復元が終わらなかった場合は、`history.jsonl` で該当する `started` の行を探してください。`asideDir` がなく、同じ試行の `failed` の行に理由が `update-restore-failed` と記録されていれば、旧版は `installDir` に戻っており、版の確認に失敗しています。この場合は `installDir` を移さずに engine の `--version` で版を確認し、記録の `from` と異なれば [README](../README.md) の手順で入れ直してください。`asideDir` がある場合に手動で復元します。`installDir` が埋まっていれば、そのディレクトリを先に `skills/` の外にある空きパスへ移してください。次に `asideDir` を `installDir` に移し、engine の `--version` で戻った版を確認してください。
 
 ## 2. 考え方
 
@@ -74,10 +74,10 @@ docaudit は Markdown 文書を、それが説明しているコードや設定�
 
 `.claude/docaudit.json` を作ります。README の最小例から始め、次の 4 点を調整します。
 
-1. `corpus.docGlobs`: 監査する文書。生成物や取り込んだ文書は `corpus.excludeDocGlobs` で除外します。
+1. `corpus.docGlobs`: 監査する文書。生成物や取り込んだ文書は `corpus.excludeDocGlobs` で除外します。Git が列挙したパスのうち、`corpus.docGlobs` に合い、symlink を含むか通常のファイルでないパスは、監査の対象から外れたパスとして知らせます。フォルダへの symlink と Git のサブモジュールのフォルダも該当します。`corpus.excludeDocGlobs` に当たるパス、`corpus.auditReportsInCorpus` が `false` のときに `report.path` の形式に合う報告書のパス、`.git` とその配下のパスは通知の対象外です。知らせを出さないようにするには、対象から外れたパスを `corpus.excludeDocGlobs` に足してください。フォルダへの symlink にはフォルダ名そのもの（`docs/<dir>`）を指定します。`docs/<dir>/**` が当たるのはその配下のパスです。追跡済みの文書を含むフォルダを symlink に替えた場合は、フォルダと配下の追跡済み文書が別々に出るので `docs/<dir>` と `docs/<dir>/**` の両方を指定します。
 2. `changes.diffGlobs`: 変更が監査を起動する file。最初の設定にはソース・設定・文書のディレクトリをまとめて指定します。
 3. `impact.map`: ソース領域ごとに最低 1 項目（第 5 節）。
-4. `report.path`: `.md` で終わり、path 全体で `<YYYY-MM-DD>` をちょうど 1 つ、`[_NN]` を高々 1 つ含む Markdown の path。日付が basename 内にある場合はその前に空でない文字列が必要で、日付が directory 側にある場合は basename 全体が空でなければ有効です。例: `reports/audit_<YYYY-MM-DD>[_NN].md`。report のディレクトリは retrieval 後の run 準備中に作られ、report を公開せずに終わっても残ります。それより前に拒否された run では作られません。report は上書きされず、同じ名前があれば `_02` から `_1000` までの最初の空き番号を、`[_NN]` がある位置か、無ければ日付の直後に付けます。`audit` が run を開く前に終了値 3・`path-exhausted` で止まったときの条件と確認順は、[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照してください。run の中で空きがなくなったと分かれば、終了値 4 とその `runId` を返します。古い report を動かして名前を空け、監査をやり直すか、開いている run を再開します。
+4. `report.path`: `.md` で終わり、path 全体で `<YYYY-MM-DD>` をちょうど 1 つ、`[_NN]` を高々 1 つ含む Markdown の path。日付が basename 内にある場合はその前に空でない文字列が必要で、日付が directory 側にある場合は basename 全体が空でなければ有効です。例: `reports/audit_<YYYY-MM-DD>[_NN].md`。report のディレクトリは retrieval 後の run 準備中に作られ、report を公開せずに終わっても残ります。それより前に拒否された run では作られません。report は上書きされず、同じ名前があれば `_02` から `_1000` までの最初の空き番号を、`[_NN]` がある位置か、無ければ日付の直後に付けます。`audit` が run を開く前に終了値 3・`path-exhausted` または `too-large` で止まったときの条件と確認順は、[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照してください。run の中で空きがなくなったと分かれば、終了値 4 とその `runId` を返します。`path-exhausted` の場合は古い report を移して名前を空けます。終了値 3 なら `audit` をやり直します。終了値 4 なら返された `runId` を指定して `resume` で再開します。
 
 `extended` profile を使う予定がなければ `enabledLayers` は `["L-SCOPE", "L-DOC", "L-PROJECT"]` のままにします（第 8 節）。`documentChecks.frontMatterFields` は文書が規約に従うまで空にしておきます。`documentChecks.indexFiles` は orphan 検査でリンク元と数える file の一覧で、file は存在しなくてもよく、読めない場合は空として扱われます。位置引数と `--profile` のどちらでも profile を指定しないと、既定の `standard` の層を run を開く前に照合し、`L-PROJECT` だけが足りなければ終了値 3・`capability-missing:L-PROJECT` で拒否されるため、`--profile focused` を指定します。未知のキーは拒否されるので、綴り間違いは無視されずに `config-invalid:<detail>` として検証に失敗します。
 
@@ -175,7 +175,7 @@ python3 ~/.claude/skills/docaudit/skills/audit/engine audit --full --profile sta
 
 先回り修正の読み取りと監査の判定を別々に行うのは、監査が先回り修正と独立に、修正後の文書を確かめるためです。監査の判定基準でモデルが文書を読む費用が先回り修正と監査の両方でかかるのは、`--deep` を選んだときだけです。
 
-`precheck` の `entry` に出る理由は `not-directory`、`not-regular`、`outside-repo`、`path-exhausted`、`report-unwritable`、`run-open`、`symlink-component`、`worktree-too-large` です。条件は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照してください。各項目には `reason` と `detail` が入ります。該当がなければ `[]` です。組み込み検査の所見は `checks` に入ります。
+`precheck` の `entry` に出る理由は `not-directory`、`not-regular`、`outside-repo`、`path-exhausted`、`report-unwritable`、`run-open`、`symlink-component`、`too-large`、`worktree-too-large` です。条件は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照してください。各項目には `reason` と `detail` が入ります。該当がなければ `[]` です。組み込み検査の所見は `checks` に入ります。
 
 `ignoredNotTolerated` は点検時に存在する Git が無視する場所の一覧です。`worktree.tolerateChangesIn` に追加できる場所のうち、設定にまだ含まれないものが並びます。設定できないディレクトリの中も挙げません。ディレクトリは末尾に `/` を付け、中の場所をまとめて示します。この一覧自体では監査は止まりません。開いている run がなければ、`/docaudit:preflight` はこの一覧を許容設定の提案に使います。`precheck` は該当がなければ `[]` を返します。`audit` は一覧が空でないときに、拒否や backend の質問を含む最終行の JSON にこの項目を加えます。`audit` が最初の点検を始める前に止まったとき、前の run の記録（`run-open.json`）が理由で点検を飛ばしたとき、`resume` では、この項目は出ません。設定に場所を追加すると、作業木の写しを作るときにその中の通常ファイルをすべて最後まで読み、読んだ容量を 4 GiB の上限に数えます。
 
@@ -317,11 +317,11 @@ skill は前の session から残った run を回復しません。手作業か
 ## 10. 結果を読む
 
 - **結果行。** engine 出力の最終行は 1 つの JSON object です。閉じた run では `nextAction`（`done` か `abort`）・`runId`・`outcome`、あれば `reason` と `reportPath`。workflow への引き渡しでは outcome の代わりに `nextAction: invoke-workflow` と `requestSeq`・`requestPath` が付き、backend の質問では `nextAction: choose-backend`・`runId` が null・`choices` が付いて run は開かれません。終了値 0 は engine が正常に終わったことを意味し、`undecided`・`REFUSED`・引き渡し・backend の質問を含みます。2 はコマンド行の解析で未知の command や option・曖昧な省略形の option（例 `--f`）・未知の profile 名・位置引数の profile と `--profile` の不一致・必須引数の不足（例は `resume` の run ID や option の値）・余分な引数・command のない呼び出し（`--version` を除く）が拒否され、JSON の結果行の代わりに `usage:` で始まる使い方が標準エラーに表示されます。3 は run を開く前、または再開を始める前の拒否で、設定・profile・run 状態の問題に加え、引数の不整合（`accept-baseline-requires-full`・`backend-invalid`・`fast-requires-codex`）や、`audit`・`resume` が対応しない platform（`io-unsupported-platform`）も含み、`reason` に名前が出ます。4 は run を開いた後、または再開が始まった後に続行できなかったことで、後からの `mutex-timeout` や report 名の使い切り（`path-exhausted`）も含みます。開いた run または再開した run の、engine が扱う終了値 4 の中断では、結果行にその run の `runId` が入り、run は開いたままなので再開か放棄を選びます。再開や放棄で `history.jsonl` を読み取れないときや、内容が壊れているときは失敗します。放棄が履歴の理由（`history-corrupt`・`PermissionError`・`OSError`）で失敗すると、終了値 4 で `runId: null` になります。`--dry-run` なしの `migrate` の拒否は `migration-source-missing`・`migration-run-open` が終了値 3、それ以外の理由が 4 です。移行は run を作らず、処理された結果行に `runId` はありません。`runOpen` は既存の開いた run を検出したかを示し、移行を再開・放棄するための run ではありません。`fcntl.F_GETPATH` が無いと、書込みに進む `migrate` は終了値 4・`io-unsupported-platform`・`runId: null` で止まります（macOS 上で模擬、Linux 実機では未実行）。 `audit --ask-backend` は `--backend` なしで利用可能な backend が 2 つ以上なら、最初の点検を通った後、終了値 0 で `choose-backend` の質問を返します。
-- **report。** `report.path` に公開され、固定の front matter と、run・対象文書・所見・判定・anchor・計測・証跡の節を持ちます。見出しと定型句の大半は日本語です。`## 判定` では、判定と、該当する場合の理由および拒否した検査に続けて、`- 文書の判定の数: PASS n、WARN n、FAIL n、判定なし n` と `- 文書以外の所見の数: n` の 2 行を必ず出力します。所見ごとに項目が並びます。文書は verdict と食い違いの要約、それ以外の所見は severity と要約です。文書以外の所見の例は project check、link、claim です。要約内の改行は保持されます。judgement の裏付けとなる証拠の文字列（Codex backend には rationale に `file:line` を引用するよう、Claude Code の agent にはリポジトリ相対の証拠を示すよう求めます）は、run の証拠台帳と履歴の `judgement` 行に、Claude Code の agent で検証した run ではさらに `runs/<runId>/requests/<seq>/judgements/` に保持されます。所見の要約に伏字があれば `- redacted: N` で件数を示します。履歴の `judgement` 行も report と同じ規則で伏字にし、証拠台帳と `requests/<seq>/judgements/` は原文のままです。検証が始まる前に `undecided` で終わった run は report を公開しません。Run 節には `baseline` として基準にした anchor の判定役と engine の版を示し、今回と分かっている値が違えば `基準との違い` を追加します。内容が同じ文書を再検証するときも、前回の判定は引き継ぎません。前回と判定が違えば、report は今回の判定を示します。
+- **report。** `report.path` に公開され、固定の front matter と、run・対象文書・所見・判定・anchor・計測・証跡の節を持ちます。`## 対象` には、監査の対象から外れたパスが `- skipped: <伏字済みのパス> (<reason>)` の形で 1 件ずつ並びます。見出しと定型句の大半は日本語です。`## 判定` では、判定と、該当する場合の理由および拒否した検査に続けて、`- 文書の判定の数: PASS n、WARN n、FAIL n、判定なし n` と `- 文書以外の所見の数: n` の 2 行を必ず出力します。所見ごとに項目が並びます。文書は verdict と食い違いの要約、それ以外の所見は severity と要約です。文書以外の所見の例は project check、link、claim です。要約内の改行は保持されます。judgement の裏付けとなる証拠の文字列（Codex backend には rationale に `file:line` を引用するよう、Claude Code の agent にはリポジトリ相対の証拠を示すよう求めます）は、run の証拠台帳と履歴の `judgement` 行に、Claude Code の agent で検証した run ではさらに `runs/<runId>/requests/<seq>/judgements/` に保持されます。`- redacted: N` は所見の要約、前回の行、監査の対象から外れたパスの伏字を合計した件数です。履歴の `judgement` 行も report と同じ規則で伏字にし、証拠台帳と `requests/<seq>/judgements/` は原文のままです。検証が始まる前に `undecided` で終わった run は report を公開しません。Run 節には `baseline` として基準にした anchor の判定役と engine の版を示し、今回と分かっている値が違えば `基準との違い` を追加します。内容が同じ文書を再検証するときも、前回の判定は引き継ぎません。前回と判定が違えば、report は今回の判定を示します。
 
-  `## 所見` では、各文書の要約の後に字下げした `前回` の行が続きます。ここに示すのは、同じ profile で同じ path に記録した直近の判定と、その runId、日付、判定役です。runId と日付で今回までの間隔を確かめてください。履歴に残る判定は `L-DOC` の PASS・WARN・FAIL だけです。間に gate で止まった run やその文書に判定が付かなかった run があれば、それより前の判定を示します。該当する判定がなければ `前回なし`、履歴を読めなければ `前回: 履歴を読めず` と出ます。
+  `## 所見` では、各文書の要約の後に字下げした `前回` の行が続きます。ここに示すのは、同じ profile で同じ path に記録した直近の判定と、その runId、日付、判定役です。runId と日付で今回までの間隔を確かめてください。履歴に残る判定は `L-DOC` の PASS・WARN・FAIL だけです。間に gate で止まった run やその文書に判定が付かなかった run があれば、それより前の判定を示します。該当する判定がなければ `前回なし`、履歴を読めなければ `前回: 履歴を読めず` と出ます。履歴の判定値が `PASS`・`WARN`・`FAIL` のどれでもない場合も `前回: 履歴を読めず` と出ます。`report-publish-failed` または `report-conflict` が理由で `undecided` で終わった run の判定も、同じ path と profile の判定がその後に記録されていなければ `前回` の行に出ます。
 
-  前回の行では文書の中身と変更一覧を比べます。変更一覧の比較に使う `changeSetHash` の元は full では対象文書と変更検出対象のファイルの状態全体、incremental では基準の状態とファイルの変更一覧です。比較する値が両方そろっていれば、full と incremental の間では必ず「違う」と出ます。full 同士では、対象ファイルが一つ変わるだけで全ての文書に「違う」と出ます。文書の中身が同じでも、照合先のコードの変更は判定が変わる理由になります。両方が「同じ」で判定が違う文書は、判定役の誤りを疑う材料にしてください。前回の行の伏字も `- redacted: N` に数えます。
+  前回の行では文書の中身と変更一覧を比べます。変更一覧の比較に使う `changeSetHash` の元は full では対象文書と変更検出対象のファイルの状態全体、incremental では基準の状態とファイルの変更一覧です。比較する値が両方そろっていれば、full と incremental の間では必ず「違う」と出ます。full 同士では、対象ファイルが一つ変わるだけで全ての文書に「違う」と出ます。文書の中身が同じでも、照合先のコードの変更は判定が変わる理由になります。両方が「同じ」で判定が違う文書は、判定役の誤りを疑う材料にしてください。
 
   引用の照合では、空白以外の文字を含む引用が文書にあるかを調べます。引用の長さや主張を裏付けるかは確認しないため、原文を正しく写しても読み違いはこの検査では分かりません。読み戻しで確認できるのは指定した行だけです。候補になる行がない場合や、行を選ぶときにエンジンが文書を UTF-8 として読めない場合は、読み戻しで本文を読んだか確かめられません。たとえば文字コードが異なるとき、不正なバイトが 1 つでもあるとき、読み込みが拒否されたときは、文書を読めません。読めない文書では引用も本文と照合しません。
 
@@ -329,7 +329,7 @@ skill は前の session から残った run を回復しません。手作業か
 
 - **state ディレクトリ。** `.claude/state/docaudit/history.jsonl` は run の outcome（ほかに `flip`・`anchor`・`legacy`・`migration` の行）と、安全な path の `L-DOC` の PASS・WARN・FAIL 判定を 1 行ずつ記録します。判定を記録するのは run が `REFUSED` でなく、証拠台帳の検証と判定の照合がすべて通った場合だけです。記録しなかった PASS・WARN・FAIL 判定の数は、0 でなければ outcome の `judgementsSkipped` に残します。`anchors/<profile>.json` が現在の anchor です。engine は封印時に `runs/<runId>/` へ manifest を書きます。検証中は証拠台帳に adapter 結果と judgement を追記し、gate が完了すると `verdict.json` を書きます。たとえば `undecided backend-unavailable` で終わる run には、manifest、証拠台帳、`verdict.json` のどれもありません。state ディレクトリを commit する（履歴を version 管理下で監査可能にする）か無視する（clone ごとのローカル状態にする）かは一度決めてください。engine はどちらでも動きます。
 
-- **run を開く前の拒否（2.2.0）。** 入口の点検で次の理由のどれかに当たると `audit` は run を開く前に終了値 3 で止まります。`anchor-missing`、`backend-unavailable`、`history-corrupt`、`not-directory`、`not-regular`、`OSError`、`outside-repo`、`path-exhausted`、`PermissionError`、`precheck-blocking`、`report-unwritable`、`snapshot-too-large`、`symlink-component`、`worktree-too-large` が該当します。条件と確認順は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照してください。結果行には `nextAction: abort`、`runId: null`、`outcome: null` と `reason` が入ります。run のディレクトリ、履歴の行、報告書は作らず、`run-open.json` も書き換えません。2.1.0 では、同じ条件で終了値 0（`undecided`）、終了値 4、または `NEEDS_FIX` になるものがありました。`resume` で再開するときや、最初の点検の後に問題が出たときは、引き続き run の中で検査します。`impact-limit` では、`audit` は終了値 3 で止まりません。結果は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)にあります。
+- **run を開く前の拒否（2.2.0）。** 入口の点検で次の理由のどれかに当たると `audit` は run を開く前に終了値 3 で止まります。`anchor-missing`、`backend-unavailable`、`history-corrupt`、`not-directory`、`not-regular`、`OSError`、`outside-repo`、`path-exhausted`、`PermissionError`、`precheck-blocking`、`report-unwritable`、`snapshot-too-large`、`symlink-component`、`too-large`、`worktree-too-large` が該当します。条件と確認順は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照してください。結果行には `nextAction: abort`、`runId: null`、`outcome: null` と `reason` が入ります。run のディレクトリ、履歴の行、報告書は作らず、`run-open.json` も書き換えません。2.1.0 では、同じ条件で終了値 0（`undecided`）、終了値 4、または `NEEDS_FIX` になるものがありました。`resume` で再開するときや、最初の点検の後に問題が出たときは、引き続き run の中で検査します。`impact-limit` では、`audit` は終了値 3 で止まりません。結果は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)にあります。
 
 - **範囲の下見。** `scope` は範囲の JSON 自体を返し、run の記録・report・state ディレクトリを作りません。計算できれば終了値 0、拒否するときは `reason` 付きの拒否 JSON と終了値 3 を返します。
 
@@ -347,10 +347,11 @@ skill は前の session から残った run を回復しません。手作業か
 | 終了値 3・`snapshot-too-large`、run 内では `undecided snapshot-too-large` | run 内で、監査対象と変更元を合わせた項目数が上限を超えた。条件と確認順は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照 | 設定で監査対象か変更元を絞る |
 | 終了値 3・`worktree-too-large`、run 内では `undecided worktree-too-large` | run 内で、作業木の項目数が 200,000 を超えたか、ハッシュ計算のために 4 GiB を超える容量を読んだ。保存用の写しには別に 64 MiB の上限がある。条件と確認順は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照 | 項目数、読み取るファイルの容量、または保存用の写しの容量を減らす |
 | 終了値 3・`precheck-blocking` | 結果の `checks` に進行を止めた所見が入る。条件と確認順は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照 | 指摘を直すか、`audit --no-precheck` で入口の組み込み検査だけを飛ばす。run の中では引き続き検査する |
-| 終了値 3・`path-exhausted`、run 内では終了値 4 | run 内で、報告書に使える名前がすべて埋まっていた。条件と確認順は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照 | 名前を空け、監査をやり直すか、開いている run を再開する |
+| 終了値 3・`path-exhausted`、run 内では終了値 4 | run 内で、報告書に使える名前がすべて埋まっていた。条件と確認順は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照 | 名前を空ける。終了値 3 なら `audit` をやり直す。終了値 4 なら返された `runId` を指定して `resume` で再開する |
 | 終了値 3・`report-unwritable` | 報告書の置き場の書き込み権限または検索権限がない。条件と確認順は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照 | 権限を直すか、書き込める `report.path` に変えて再実行する |
 | 終了値 3・`history-corrupt`、`not-directory`、`OSError`、`outside-repo`、`PermissionError`、`symlink-component` | `history.jsonl` か anchor ファイルを読む処理、または `--full` の `anchors/` の点検が返した理由。条件と確認順は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照 | 記録を直して監査をやり直す（第 11 節） |
-| 終了値 3・`not-directory`、`symlink-component`、`not-regular`、`outside-repo`（報告書のパスを決める処理） | 条件と確認順は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照 | `report.path` を変えるか、問題のディレクトリやファイルを直す |
+| 終了値 3・`not-directory`、`symlink-component`、`not-regular`、`too-large`、`outside-repo`（報告書のパスを決める処理） | 条件と確認順は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照 | `report.path` を変えるか、問題のディレクトリやファイルを直す。`too-large` の場合は 8 MiB を超える既存ファイルを移すか、`report.path` を変える |
+| 終了値 3・`not-regular` または `symlink-component`（run を開く処理） | state のフォルダにある `lease.json` が通常のファイルでないか、symlink になっている | `.claude/state/docaudit/lease.json` を取り除くか、通常のファイルに置き換える。engine は次の run を開くときに書き込む |
 | `undecided backend-failed` | Codex・agy で検証した文書がすべての試行に失敗した（例: agy にログインしていない、Codex のアカウントが `gpt-6.1-sol` を使えない）、または `L-ADVERSARIAL`・`L-SECURITY`・`L-CLAIM` の Codex 評価がすべての試行に失敗したか、最初の試行前に私用の一時ディレクトリを作れなかった | 文書の `failure` 記録と `model-call` 記録、または層の `model-call` 記録で理由を確認する。ただし `tmp-unavailable` で終わった文書には `model-call` 記録がない。一時ディレクトリも確認する。失敗した Codex・agy の試行では、`model-call` 記録に `stderrTail` があればエラー出力の末尾も確認する |
 | `undecided tmp-unavailable` | Codex・agy で検証する文書のすべてで private な一時ディレクトリを作れず、試行が始まらなかった。または `projectChecks` が自分の private な一時ディレクトリを作れなかった | 一時ディレクトリに書き込めるか確かめて再実行する。前者の場合、文書に `failure`・`model-call` 記録はない |
 | `undecided external-incomplete` | Claude Code の agent で検証した文書が 3 回目の request の後も未解決 | request と response の記録を確認し、外部の処理を直して再実行する |
