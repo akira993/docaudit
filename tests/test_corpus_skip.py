@@ -174,6 +174,40 @@ class CorpusSkipTests(unittest.TestCase):
             "heuristic-skip:docs/x.md", "impact-outside-corpus:docs/y.md", "heuristic-saturation",
         ])).encode(), before)
 
+    def test_skip_warning_leaves_decision_section_unchanged(self):
+        base = {"runId": "20260101T000000Z-x", "profileName": "standard"}
+        decisions = ({"verdict": "CONSISTENT"}, {"verdict": "REFUSED", "reason": "seal-drift"})
+        for decision in decisions:
+            with self.subTest(verdict=decision["verdict"]):
+                facts = base | decision
+                before = c_report.render(facts)
+                after = c_report.render(dict(facts, warnings=[
+                    "corpus-skipped:symlink-component:docs/b.md",
+                ]))
+                before_section = before.split("\n## 判定\n", 1)[1].split("\n## ", 1)[0]
+                after_section = after.split("\n## 判定\n", 1)[1].split("\n## ", 1)[0]
+                self.assertEqual(before_section, after_section)
+
+    def test_audit_skip_warning_does_not_add_decision_reason(self):
+        report = self.report_after_skip("docs/b.md")
+        section = report.split("\n## 判定\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("- CONSISTENT", section.splitlines())
+        self.assertEqual([line for line in section.splitlines() if line.startswith("- reason:")], [])
+
+    def test_impacted_path_does_not_match_skipped_row(self):
+        facts = {
+            "runId": "20260101T000000Z-x", "profileName": "standard", "verdict": "CONSISTENT",
+            "impacted": [{"path": "skipped: notes.md"}, {"path": "docs/skipped: x.md"}],
+        }
+        before = c_report.render(facts)
+        self.assertEqual(_skipped_lines(before), [])
+        after = c_report.render(dict(facts, warnings=["corpus-skipped:symlink-component:docs/b.md"]))
+        self.assertEqual(_skipped_lines(after), ["- skipped: docs/b.md (symlink-component)"])
+        for report in (before, after):
+            section = report.split("\n## 対象\n", 1)[1].split("\n## 所見\n", 1)[0]
+            self.assertIn("- skipped:&#32;notes.md", section.splitlines())
+            self.assertIn("- docs/skipped: x.md", section.splitlines())
+
     def test_skipped_report_rows_do_not_match_finding_search(self):
         words = ("PASS", "WARN", "FAIL", "None")
         names = [name for word in words for name in

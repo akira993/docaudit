@@ -129,15 +129,15 @@ def render(facts):
                 parts.append(f"engine {version} → {current_version}")
             if parts: lines.append(f"- 基準との違い: {'、'.join(parts)}。内容が同じ文書でも、判定が同じになるとは限りません。")
     lines += ["",REPORT_SECTIONS[2],f"- corpus: {len(facts.get('corpus',[]))}",f"- changed: {len(changed)}",f"- impacted: {len(impacted)}"]
-    lines += ["- "+x.get("path",str(x)) for x in impacted]
+    lines += ["- "+re.sub(r"^skipped: ", "skipped:&#32;", x.get("path",str(x))) for x in impacted]
     redacted=0
     for warning in facts.get("warnings", []):
         if warning.startswith("corpus-skipped:"):
-            _, reason, path = warning.split(":", 2)
+            _, skip_reason, path = warning.split(":", 2)
             path, count = redact(path)
             path = " ".join(path.splitlines())
             # Keep skipped rows out of the finding search in present.md.
-            line = re.sub(r": (PASS|WARN|FAIL) ", r": \1&#32;", f"- skipped: {path} ({reason})")
+            line = re.sub(r": (PASS|WARN|FAIL) ", r": \1&#32;", f"- skipped: {path} ({skip_reason})")
             lines.append(line.replace(":  None", ": &#32;None"))
             redacted += count
     finding_lines=[]
