@@ -49,24 +49,26 @@ def _git_paths(repo, ignored=False):
     if ignored: other += _git(repo,["ls-files", "-z", "--others", "--ignored", "--exclude-standard"]).split(b"\0")[:-1]
     try: return sorted({p.decode("utf-8") for p in tracked+other})
     except UnicodeDecodeError as exc: raise ScopeRejected("git-failed") from exc
-def _regular(repo, rel):
+def _regular(repo, rel, *, skipped=None):
     try: c_io.stat_regular(repo, rel); return True
     except FileNotFoundError: return False
     except c_io.IoRejected as exc:
-        if exc.reason in {"symlink-component","not-regular"}: return False
+        if exc.reason in {"symlink-component","not-regular"}:
+            if skipped is not None: skipped.append(f"corpus-skipped:{exc.reason}:{rel}")
+            return False
         raise ScopeRejected("corpus-unreadable:"+rel) from exc
 def _report_rx(template):
     escaped=re.escape(template).replace(re.escape("<YYYY-MM-DD>"), r"\d{4}-\d{2}-\d{2}").replace(re.escape("[_NN]"), r"(?:_\d{2,})?")
     if "[_NN]" not in template:
         escaped=escaped.replace(r"\d{4}-\d{2}-\d{2}", r"\d{4}-\d{2}-\d{2}(?:_\d{2,})?", 1)
     return re.compile("^"+escaped+"$")
-def compute_corpus(repo, facts):
+def compute_corpus(repo, facts, *, skipped=None):
     f=_facts(facts); corpus=f["corpus"]; report=f["report"]["path"]; rx=_report_rx(report)
     paths=_git_paths(repo, ignored=not corpus.get("respectGitignore", True))
     return sorted(p for p in paths if any(match_glob(x,p) for x in corpus["docGlobs"])
                   and not any(match_glob(x,p) for x in corpus.get("excludeDocGlobs",[]))
                   and (corpus.get("auditReportsInCorpus") is True or not rx.fullmatch(p))
-                  and not c_evidence.is_tool_path(p) and _regular(repo,p))
+                  and not c_evidence.is_tool_path(p) and _regular(repo,p,skipped=skipped))
 def _entry(repo, path):
     data=c_io.read_bytes(repo,path); mode=stat.S_IMODE(c_io.stat_regular(repo,path).st_mode)
     normalized="100755" if mode & 0o111 else "100644"
@@ -174,7 +176,7 @@ def _baseline(repo, anchor):
                 value=manifest.get(key)
                 if values[key] is None and isinstance(value,str): values[key]=value
     return {"runId":run_id,**values}
-def compute_scope_from(repo, facts, profile_name, mode, snapshot, corpus, profile_table, *, history=None, read_anchor=None):
+def compute_scope_from(repo, facts, profile_name, mode, snapshot, corpus, profile_table, *, history=None, read_anchor=None, skipped=()):
     """Compute a profile-specific scope from one already captured worktree view."""
     f=_facts(facts)
     from . import c_history
@@ -198,11 +200,12 @@ def compute_scope_from(repo, facts, profile_name, mode, snapshot, corpus, profil
     default=next(x["name"] for x in profile_table if x["default"])
     prior=next((x["data"].get("verdict") for x in reversed(events) if x["kind"]=="outcome" and x["data"].get("profileName")==default),None)
     proposed=propose_profile(mode,changed,impacted,diff_bytes,prior,profile_table)
-    return {"mode":mode,"profileName":profile_name,"anchor":None if anchor is None else {k:anchor.get(k) for k in ("runId","acceptedAt","headCommit","snapshotDigest")}|{"documentsCount":len(anchor.get("documents",[]))},"baseline":_baseline(repo,baseline_anchor),"corpus":corpus,"changed":changed,"impacted":impacted,"changeSetHash":_digest(change_payload),"snapshot":snapshot,"snapshotDigest":digest,"corpusDigest":_digest(corpus),"documents":corpus,"headCommit":head,"diffBytes":diff_bytes,"proposedProfile":proposed,"warnings":sorted(warnings)}
+    return {"mode":mode,"profileName":profile_name,"anchor":None if anchor is None else {k:anchor.get(k) for k in ("runId","acceptedAt","headCommit","snapshotDigest")}|{"documentsCount":len(anchor.get("documents",[]))},"baseline":_baseline(repo,baseline_anchor),"corpus":corpus,"changed":changed,"impacted":impacted,"changeSetHash":_digest(change_payload),"snapshot":snapshot,"snapshotDigest":digest,"corpusDigest":_digest(corpus),"documents":corpus,"headCommit":head,"diffBytes":diff_bytes,"proposedProfile":proposed,"warnings":sorted([*warnings, *skipped])}
 
 def compute_scope(repo, facts, profile_name, mode, profile_table):
-    f=_facts(facts); corpus=compute_corpus(repo,f); snapshot=snapshot_worktree(repo,f,corpus)
-    return compute_scope_from(repo,f,profile_name,mode,snapshot,corpus,profile_table)
+    skipped=[]
+    f=_facts(facts); corpus=compute_corpus(repo,f,skipped=skipped); snapshot=snapshot_worktree(repo,f,corpus)
+    return compute_scope_from(repo,f,profile_name,mode,snapshot,corpus,profile_table,skipped=skipped)
 
 def select_scope(repo, facts, requested_profile, mode, table, *, call=None, history=None, read_anchor=None):
     """Select the same profile-specific scope for audits and read-only previews."""
@@ -211,10 +214,11 @@ def select_scope(repo, facts, requested_profile, mode, table, *, call=None, hist
     if call is None:
         def call(component, function, *args, **kwargs):
             return function(*args, **kwargs)
-    corpus=call("C-SCOPE",compute_corpus,repo,facts)
+    skipped=[]
+    corpus=call("C-SCOPE",compute_corpus,repo,facts,skipped=skipped)
     snapshot=call("C-SCOPE",snapshot_worktree,repo,facts,corpus)
     def scope_for(profile):
-        return call("C-SCOPE",compute_scope_from,repo,facts,profile,mode,snapshot,corpus,table,history=history,read_anchor=read_anchor)
+        return call("C-SCOPE",compute_scope_from,repo,facts,profile,mode,snapshot,corpus,table,history=history,read_anchor=read_anchor,skipped=skipped)
     if requested_profile is not None:
         return scope_for(requested_profile),requested_profile,"explicit"
     default=next(row["name"] for row in table if row["default"])

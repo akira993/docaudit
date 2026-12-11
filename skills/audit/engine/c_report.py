@@ -130,7 +130,17 @@ def render(facts):
             if parts: lines.append(f"- 基準との違い: {'、'.join(parts)}。内容が同じ文書でも、判定が同じになるとは限りません。")
     lines += ["",REPORT_SECTIONS[2],f"- corpus: {len(facts.get('corpus',[]))}",f"- changed: {len(changed)}",f"- impacted: {len(impacted)}"]
     lines += ["- "+x.get("path",str(x)) for x in impacted]
-    finding_lines=[]; redacted=0
+    redacted=0
+    for warning in facts.get("warnings", []):
+        if warning.startswith("corpus-skipped:"):
+            _, reason, path = warning.split(":", 2)
+            path, count = redact(path)
+            path = " ".join(path.splitlines())
+            # Keep skipped paths out of the finding search in present.md.
+            path = re.sub(r"(^|: )(PASS|WARN|FAIL) ", r"\1\2&#32;", path)
+            lines.append(f"- skipped: {path} ({reason})")
+            redacted += count
+    finding_lines=[]
     document_counts = {"PASS": 0, "WARN": 0, "FAIL": 0, None: 0}
     other_count = 0
     previous = facts.get("previousJudgements", {})
