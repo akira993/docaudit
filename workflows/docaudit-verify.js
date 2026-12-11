@@ -153,7 +153,7 @@ ${document.deterministicLinksChecked === true ? '<links>During this audit, a sep
 <counting>Count M as stated claims mismatching these definitions or contradicting repository contents. Count U as stated claims not shown wrong but not verified. Count no unstated claim in M or U.</counting>
 <verdict>Return FAIL if M >= 1. Return WARN if M = 0 and U >= 1. Return PASS if M = 0 and U = 0.</verdict>
 </verdict_criteria>
-Copy each requested read-back line exactly as it appears in the document into readBack as an object with line (its 1-based number) and text (its original text). Return an empty readBack array if no lines are requested.
+Copy each requested read-back line exactly as it appears in the document into readBack as an object with line (its 1-based number) and text (its original text). Do not add escaping to the text itself. Return an empty readBack array if no lines are requested.
 For FAIL, put in docQuote the exact document text you claim is wrong, copied character for character from one line of the document. Do not add escaping to the text itself. Return an empty docQuote array for PASS and WARN.
 For each quote, copy a short fragment from one line, including Markdown punctuation such as backticks, **, and link brackets and parentheses as written. If the claim spans lines, quote only the part on a single line.
 If you test a documented command by executing it, reproduce its characters exactly; a failure caused by quoting or escaping that you added is not a mismatch in the document.
