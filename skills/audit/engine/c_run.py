@@ -227,17 +227,17 @@ def open_run(repo, profile_name: str, *, run_id: str | None = None) -> RunHandle
             _append(state_fd, current["runId"], "interrupted")
             raise RunRejected("run-interrupted-resume-required", current["runId"])
         run_id = run_id or _run_id()
-        run_dir_fd = c_io.ensure_dir_fd(state_fd, f"runs/{run_id}")
-        os.close(run_dir_fd)
         held = _lease(state_fd)
         if held is None:
             raise RunRejected("run-in-progress")
         lease_fd, ident = held
         recovered_tmp = tuple(c_io.recover_state_temporaries(state_fd))
+        _write_lease_info(state_fd, run_id)
+        run_dir_fd = c_io.ensure_dir_fd(state_fd, f"runs/{run_id}")
+        os.close(run_dir_fd)
         opened = _now()
         record = {"runId": run_id, "state": "running", "openedAt": opened, "profileName": profile_name}
         _write_json(state_fd, _OPEN, record)
-        _write_lease_info(state_fd, run_id)
         c_io.append_line(state_fd, _journal_rel(run_id), json.dumps({"seq": 1, "ts": opened, "kind": "opened"}, sort_keys=True, separators=(",", ":")) + "\n")
         return RunHandle(run_id, state_fd, lease_fd, ident, opened, profile_name, repo, recovered_tmp)
     except Exception:
