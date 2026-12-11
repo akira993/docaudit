@@ -829,10 +829,34 @@ behavior:
    exit 3 with `precheck-blocking` and include the blocking findings in
    `checks`. `precheck` exits 0 and includes the built-in findings in
    `checks`, including any findings that are not blocking.
-10. When opening a run after the initial checks, `audit` exits 3 with
-    `symlink-component` for a symlink at `lease.json` or `not-regular` for any
-    other non-regular `lease.json`. This refusal leaves `run-open.json` unchanged
-    and creates no run directory. `precheck` does not open a run.
+10. The run-opening code checks `mutex` and then `run-open.json` under
+    `.claude/state/docaudit/`. If the record says `running`, the engine checks
+    `lease` and, if it acquires the lock, reads `runs/<runId>/journal.jsonl`
+    before appending `interrupted`. An `awaiting-external-backend` record stops
+    the process before it checks `lease`. To start a new run, the engine checks
+    `lease`, recovers state temporaries, then checks the destination `lease.json`
+    before writing it.
+
+    These file checks reject a symlink with `symlink-component`. They return
+    `not-regular` if the engine opens a non-regular file or finds one at the
+    `lease.json` destination. A failure to open a lock file can produce another
+    reason, such as `outside-repo` when opening a directory returns `EISDIR`.
+    For either `symlink-component` or `not-regular` from these checks, `audit`
+    exits 3 with `nextAction` set to `abort` and `runId` set to `null`. This
+    refusal leaves `run-open.json` unchanged and creates no new run directory.
+    The engine can create the state directory or missing lock files before it
+    refuses. It stops before checking for an open run if `run-open.json` is the
+    cause, and before appending `interrupted` if it rejects the existing journal
+    on read. `precheck` does not open a run.
+
+    Once no audit or resume is using an offending `mutex` or `lease`, remove
+    that file or replace it with a regular file. The engine creates missing
+    lock files. Remove an offending `lease.json` or replace it with a regular
+    file. The engine writes it when opening the next run. Restore the original
+    `run-open.json` record as a regular file to preserve the reference to the
+    run for resume or abandonment. Restore the original `journal.jsonl` as a
+    regular file at a path free of symlinks. Removing it leads to
+    `journal-corrupt` when the engine tries to read it.
 
 The initial link checks in `audit` and `precheck` accept a missing target only
 if it is `.claude/state/`, `.claude/state/docaudit/`, its `anchors/` or `runs/`
