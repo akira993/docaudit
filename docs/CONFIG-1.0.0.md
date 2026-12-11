@@ -291,9 +291,13 @@ Reports have fixed front matter fields `title`, `description`, `category`, plus
 `created`, `updated`, `version`, and `docaudit`, with sections Run, 対象,
 所見, 判定, Anchor, 計測, and 証跡. Under `## 対象`, the report lists each skipped
 path as `- skipped: <redacted path> (<reason>)`. Given the same findings and
-verdict, this feature changes the report only if there are skipped rows or an
+verdict, the 2.4.1 rendering changes the report only if there are skipped rows or an
 impacted path starts with `skipped: `, contains a line break, or contains a
 finding search marker (`: PASS `, `: WARN `, `: FAIL `, or `:  None`).
+In these rows, the renderer joins path lines with spaces, replaces the space
+following `PASS`, `WARN`, or `FAIL` and the second space in `:  None` with
+`&#32;` in those markers, and writes a leading `skipped: ` in an impacted path
+as `skipped:&#32;`.
 On the next incremental run, a new or modified
 report enters the scope as a `self` target if `auditReportsInCorpus` is true
 and the report passes the other corpus filters. Engine-fixed front matter does
@@ -322,8 +326,9 @@ from that history entry. The line reads `  - 前回なし` when there is no matc
 judgement, or `  - 前回: 履歴を読めず` when history cannot be read. A history judgement
 with a value other than `PASS`, `WARN`, or `FAIL` also displays
 `  - 前回: 履歴を読めず`. A judgement recorded by a run that ended
-`undecided report-publish-failed` appears on the previous-judgement line if no
-later judgement was recorded for the same path and profile. A missing or
+`undecided` with `report-publish-failed` or `report-conflict` appears on the
+previous-judgement line if no later judgement was recorded for the same path
+and profile. A missing or
 non-string model is `不明`. Each comparison is `不明` if either hash is missing
 or is not a string. Findings without a document verdict field have no prior line.
 The history records only `L-DOC` judgements of PASS, WARN, or FAIL. The previous
@@ -810,7 +815,7 @@ behavior:
    `symlink-component`, `not-regular`, `outside-repo` for insufficient
    permissions, `too-large`, or `report-unwritable`. `audit` exits 3 with the reason.
    `precheck` exits 0 and includes the same reason in `entry`.
-   An existing file over 8 MiB at a candidate report path produces `too-large`.
+   An existing file over 8 MiB at a report path tried before a free name is found produces `too-large`.
 7. With `--full`, an `anchors/` symbolic link, regular file, or directory
    with mode `000` produces `symlink-component`, `not-directory`, or
    `outside-repo`, respectively. `audit` exits 3 with the reason.
@@ -825,7 +830,8 @@ behavior:
    `checks`, including any findings that are not blocking.
 10. When opening a run after the initial checks, `audit` exits 3 with
     `symlink-component` for a symlink at `lease.json` or `not-regular` for any
-    other non-regular `lease.json`. `precheck` does not open a run.
+    other non-regular `lease.json`. This refusal leaves `run-open.json` unchanged
+    and creates no run directory. `precheck` does not open a run.
 
 The initial link checks in `audit` and `precheck` accept a missing target only
 if it is `.claude/state/`, `.claude/state/docaudit/`, its `anchors/` or `runs/`
