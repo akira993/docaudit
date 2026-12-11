@@ -235,6 +235,62 @@ class CorpusSkipTests(unittest.TestCase):
         })
         self.assertEqual(_skipped_lines(report), [f"- skipped: {path} (symlink-component)" for path in paths])
 
+    def test_skip_warning_changes_only_its_report_row(self):
+        base = {
+            "runId": "20260101T000000Z-x", "profileName": "standard",
+            "corpus": ["docs/a.md", "docs/b.md"], "changed": ["docs/a.md"],
+            "impacted": [{"path": "docs/a.md"}],
+        }
+        decisions = (
+            {"verdict": "CONSISTENT"},
+            {"verdict": "REFUSED", "reason": "seal-drift", "refusedChecks": ["x"]},
+            {"verdict": "NEEDS_FIX", "findings": [{"path": "docs/a.md", "verdict": "FAIL", "summary": "s"}]},
+            {"outcome": "undecided", "reason": "backend-failed"},
+        )
+        for decision in decisions:
+            with self.subTest(decision=decision):
+                facts = base | decision
+                before = c_report.render(facts).encode()
+                after = c_report.render(dict(facts, warnings=["corpus-skipped:symlink-component:docs/b.md"]))
+                self.assertEqual(_skipped_lines(after), ["- skipped: docs/b.md (symlink-component)"])
+                remaining = b"".join(
+                    line for line in after.encode().splitlines(keepends=True) if not line.startswith(b"- skipped: ")
+                )
+                self.assertEqual(remaining, before)
+
+    def test_impacted_paths_do_not_add_report_rows_or_headings(self):
+        paths = ("docs/x\n- skipped: y.md", "docs/a\n## 所見", "docs/z: WARN y.md", "skipped: notes.md", "docs/a.md")
+        report = c_report.render({
+            "runId": "20260101T000000Z-x", "profileName": "standard", "verdict": "CONSISTENT",
+            "impacted": [{"path": path} for path in paths],
+        })
+        lines = report.splitlines()
+        with self.subTest(check="skipped"):
+            self.assertEqual([line for line in lines if line.startswith("- skipped: ")], [])
+        with self.subTest(check="headings"):
+            self.assertEqual([line for line in lines if line.startswith("## ")], list(c_report.REPORT_SECTIONS[1:]))
+        section = report.split("\n## 対象\n", 1)[1].split("\n## 所見\n", 1)[0]
+        rows = section.split("- impacted: ", 1)[1].splitlines()[1:]
+        with self.subTest(check="impacted"):
+            self.assertEqual(len(rows), len(paths))
+            self.assertTrue(all(row.startswith("- ") for row in rows))
+            warn_row = next(row for row in rows if row.startswith("- docs/z: "))
+            self.assertNotIn(": WARN ", warn_row)
+            self.assertIn("- docs/a.md", rows)
+            self.assertIn("- skipped:&#32;notes.md", rows)
+
+    def test_report_counts_redactions_across_skipped_rows(self):
+        report = c_report.render({
+            "runId": "20260101T000000Z-x", "profileName": "standard", "verdict": "CONSISTENT",
+            "warnings": [
+                "corpus-skipped:not-regular:docs/c" + "@" + "example.invalid.md",
+                "corpus-skipped:not-regular:docs/d" + "@" + "example.invalid.md",
+            ],
+        })
+        self.assertNotIn("@", report)
+        findings = report.split("\n## 所見\n", 1)[1].split("\n\n## 判定\n", 1)[0]
+        self.assertEqual(findings.splitlines()[-1], "- redacted: 2")
+
     def resume_after(self, stage):
         def stop(*_args):
             raise InjectedStop(stage)
