@@ -22,7 +22,7 @@ English: [ADOPTION.md](ADOPTION.md)
 
 `/docaudit:update` では、リリースノート、コミット、差分の概要を確認できます。`/docaudit:update rollback` では、戻し先の版を確認できます。更新も巻き戻しも Claude Code の許可画面で承認してください。
 
-`PreToolUse` フックは `~/.claude/skills/docaudit/` にインストールした場合も読み込まれます。Bash コマンドに docaudit の engine のパス（`skills/audit/engine`）と `update` の文字列があると、実行前に許可を求めます。引用符や英字の大文字・小文字の違いは判定に影響しません。パスに `//`、`/./`、`..` があっても、同じ場所を指すなら同じ扱いです。利用者が頼んでいない更新や巻き戻しも許可画面で止まります。engine のフォルダ内を `update` で検索するコマンドや、更新コマンドの全文を引用したコミットメッセージでも許可を求めます。
+`PreToolUse` フックは `~/.claude/skills/docaudit/` にインストールした場合も読み込まれます。Bash コマンドに docaudit の engine のパス（`skills/audit/engine`）と `update` の文字列があると、実行前に許可を求めます。検出では、引用符や英字の大文字・小文字の違いと、`//`、`/./`、`..` を使って同じ場所を指すパスの表記の違いを区別しません。利用者が頼んでいない更新や巻き戻しも許可画面で止まります。engine のフォルダ内を `update` で検索するコマンドや、更新コマンドの全文を引用したコミットメッセージでも許可を求めます。
 
 許可を求めずに通すのは、コマンド全体が次の形に一致するときだけです。先頭は `python3`、`python`、または `/usr/bin/python3` のように、末尾の名前が `python` か `python3` の絶対パスです。`/usr/bin/python3.12` のように末尾に版番号が付く名前では、許可を求めます。指定できる Python のフラグは `-B`、`-I`、`-E`、`-s`、`-S`、`-u` だけで、一つずつ書きます。その後に engine のパスと `update` を置き、`--source <値>` や `--install-dir <値>` を指定できます。末尾は `plan`、`plan --to <版>`、`check`、`check --hook`、`notify on`、`notify off`、`rollback --dry-run` のいずれかです。たとえば `-W ignore` を指定したり、末尾に `2>&1`、`| tail`、`; echo` を付けたりすると、許可を 1 回求めます。対話できない `claude -p` では、答える利用者がいないため、許可を求めるコマンドは止まります。
 
@@ -351,7 +351,10 @@ skill は前の session から残った run を回復しません。手作業か
 | 終了値 3・`report-unwritable` | 報告書の置き場の書き込み権限または検索権限がない。条件と確認順は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照 | 権限を直すか、書き込める `report.path` に変えて再実行する |
 | 終了値 3・`history-corrupt`、`not-directory`、`OSError`、`outside-repo`、`PermissionError`、`symlink-component` | `history.jsonl` か anchor ファイルを読む処理、または `--full` の `anchors/` の点検が返した理由。条件と確認順は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照 | 記録を直して監査をやり直す（第 11 節） |
 | 終了値 3・`not-directory`、`symlink-component`、`not-regular`、`too-large`、`outside-repo`（報告書のパスを決める処理） | 条件と確認順は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照 | `report.path` を変えるか、問題のディレクトリやファイルを直す。`too-large` の場合は 8 MiB を超える既存ファイルを移すか、`report.path` を変える |
-| 終了値 3・`not-regular` または `symlink-component`（run を開く処理） | state のフォルダにある `lease.json` が通常のファイルでないか、symlink になっている | `.claude/state/docaudit/lease.json` を取り除くか、通常のファイルに置き換える。engine は次の run を開くときに書き込む |
+| 終了値 3・`not-regular` または `symlink-component`（run を開く処理） | engine が `.claude/state/docaudit/` にあるロックファイル `mutex` または `lease` を拒否した。点検の条件と拒否後に残る状態は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照 | 監査や再開がそのファイルを使っていないときに取り除くか、通常のファイルに置き換える。ロックファイルがなければ engine が作る |
+| 終了値 3・`not-regular` または `symlink-component`（run を開く処理） | engine が `.claude/state/docaudit/run-open.json` を通常のファイルとして読めず、開いている run を確認する前に止まった | 元の run の記録を通常のファイルとして復元する。記録を取り除くと、engine は再開や放棄の対象となる run を見つけられない |
+| 終了値 3・`not-regular` または `symlink-component`（run を開く処理） | engine が既存の `.claude/state/docaudit/lease.json` を書き込み前に拒否した | 問題のファイルを取り除くか、通常のファイルに置き換える。engine は次の run を開くときに書き込む |
+| 終了値 3・`not-regular` または `symlink-component`（run を開く処理） | engine が `running` の記録を見つけ、`lease` のロックを取った後で `.claude/state/docaudit/runs/<runId>/journal.jsonl` を通常のファイルとして読めず、`interrupted` を追記する前に止まった | 元の journal を通常のファイルとして、symlink を含まないパスに復元する。journal を取り除くと、engine が読もうとしたときに `journal-corrupt` になる |
 | `undecided backend-failed` | Codex・agy で検証した文書がすべての試行に失敗した（例: agy にログインしていない、Codex のアカウントが `gpt-6.1-sol` を使えない）、または `L-ADVERSARIAL`・`L-SECURITY`・`L-CLAIM` の Codex 評価がすべての試行に失敗したか、最初の試行前に私用の一時ディレクトリを作れなかった | 文書の `failure` 記録と `model-call` 記録、または層の `model-call` 記録で理由を確認する。ただし `tmp-unavailable` で終わった文書には `model-call` 記録がない。一時ディレクトリも確認する。失敗した Codex・agy の試行では、`model-call` 記録に `stderrTail` があればエラー出力の末尾も確認する |
 | `undecided tmp-unavailable` | Codex・agy で検証する文書のすべてで private な一時ディレクトリを作れず、試行が始まらなかった。または `projectChecks` が自分の private な一時ディレクトリを作れなかった | 一時ディレクトリに書き込めるか確かめて再実行する。前者の場合、文書に `failure`・`model-call` 記録はない |
 | `undecided external-incomplete` | Claude Code の agent で検証した文書が 3 回目の request の後も未解決 | request と response の記録を確認し、外部の処理を直して再実行する |
