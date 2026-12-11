@@ -30,6 +30,15 @@ segment (a parent-directory reference) or begin with an absolute path.
 `enabledLayers` is the only declaration of project capability.  The availability
 of external tools is discovered by the engine rather than configured here.
 
+Starting with 2.4.1, the scope records `corpus-skipped:<reason>:<path>` in
+`warnings` for each otherwise eligible Git-listed path that contains a symlink
+or is not a regular file. The reason is `symlink-component` or `not-regular`.
+Matching symlinks to directories and Git submodule directories also produce
+warnings. An untracked symlink can appear in Git's list. An untracked FIFO does
+not. A tracked document missing from the working tree produces no skip warning.
+Paths that match `corpus.excludeDocGlobs` produce no skip warning. These warnings
+do not change the verdict, exit status, or whether a report is published.
+
 ### Worktree changes made by other tools
 
 The optional `worktree` object accepts only `tolerateChangesIn`, an array of
@@ -270,8 +279,8 @@ must be nonempty. Invalid values are `config-invalid:report.path`. The date
 comes from the run ID. If the unsuffixed name is occupied, the engine tries
 suffixes `_02` through `_1000` in order. Publication never replaces an existing
 file and returns a receipt with relative path, SHA-256, and publication time.
-Before opening a run, `audit` can exit 3 with `path-exhausted` or
-`report-unwritable`. See [CLI result and exit status](#cli-result-and-exit-status)
+Before opening a run, `audit` can exit 3 with `path-exhausted`,
+`report-unwritable`, or `too-large`. See [CLI result and exit status](#cli-result-and-exit-status)
 for the conditions and their order. The check does not create a directory or
 try to write a file. If report-name exhaustion is detected inside an open run,
 the engine returns status 4 with `path-exhausted` and that run's `runId`,
@@ -280,7 +289,12 @@ or resume the open run.
 
 Reports have fixed front matter fields `title`, `description`, `category`, plus
 `created`, `updated`, `version`, and `docaudit`, with sections Run, 対象,
-所見, 判定, Anchor, 計測, and 証跡. On the next incremental run, a new or modified
+所見, 判定, Anchor, 計測, and 証跡. Under `## 対象`, the report lists each skipped
+path as `- skipped: <redacted path> (<reason>)`. Given the same findings and
+verdict, this feature changes the report only if there are skipped rows or an
+impacted path starts with `skipped: `, contains a line break, or contains a
+finding search marker (`: PASS `, `: WARN `, `: FAIL `, or `:  None`).
+On the next incremental run, a new or modified
 report enters the scope as a `self` target if `auditReportsInCorpus` is true
 and the report passes the other corpus filters. Engine-fixed front matter does
 not automatically satisfy `documentChecks.frontMatterFields`. The Run section
@@ -305,7 +319,11 @@ After all lines of the summary, the report adds one indented line:
 This is the last recorded `L-DOC` judgement for the same path and profile from a
 different run, selected by the highest history sequence number. The date comes
 from that history entry. The line reads `  - 前回なし` when there is no matching
-judgement, or `  - 前回: 履歴を読めず` when history cannot be read. A missing or
+judgement, or `  - 前回: 履歴を読めず` when history cannot be read. A history judgement
+with a value other than `PASS`, `WARN`, or `FAIL` also displays
+`  - 前回: 履歴を読めず`. A judgement recorded by a run that ended
+`undecided report-publish-failed` appears on the previous-judgement line if no
+later judgement was recorded for the same path and profile. A missing or
 non-string model is `不明`. Each comparison is `不明` if either hash is missing
 or is not a string. Findings without a document verdict field have no prior line.
 The history records only `L-DOC` judgements of PASS, WARN, or FAIL. The previous
@@ -326,12 +344,14 @@ Before publication, each finding-line summary and prior-judgement line is
 redacted token by token. A token containing a forbidden outside-repository path
 fragment becomes `<path>`, and an email-address match becomes `<email>`.
 Placeholders are emitted in code spans so they remain visible in Markdown.
+Skipped paths in `- skipped: ` rows are also redacted, and their replacements
+count toward the same `- redacted: N` total.
 When replacements occur, the finding
-section adds exactly one `- redacted: N` line. Engine-managed fields, including
-headers, paths, reasons, and refused checks, are not redacted; an unsafe value
-there still fails the whole report closed. A repository-relative path that itself
-matches this safety rule (for example an email-shaped filename) therefore still
-fails closed; rename that file to publish a report.
+section adds exactly one `- redacted: N` line. Other engine-managed fields,
+including headers, impacted paths, reasons, and refused checks, are not
+redacted. An unsafe value there still fails the whole report closed.
+Rename a file if its path appears in one of those fields and matches the
+safety rule (for example an email-shaped filename).
 
 `L-DOC` PASS, WARN, and FAIL judgements are recorded in history independently of a report
 receipt only when the gate is not REFUSED, the ledger verifies, their identity is
@@ -684,12 +704,12 @@ overwrite a report. A `tmp-conflict` is recorded as undecided
 | `projectLayer` | whether the selected plan enables `L-PROJECT` |
 | `checks` | built-in findings from across the corpus, or an empty list when `projectLayer` is false |
 | `projectChecksSkipped` | number of configured project checks left unrun when `projectLayer` is true, otherwise 0 |
-| `warnings` | warnings from the scope calculation |
+| `warnings` | warnings from the scope calculation, including `corpus-skipped:<reason>:<path>` |
 | `entry` | list of objects with `reason` and a one-sentence `detail` for startup findings, or `[]` |
 | `ignoredNotTolerated` | sorted list of eligible Git-ignored paths outside `worktree.tolerateChangesIn`, or `[]` |
 
 `entry` can contain `run-open`, `path-exhausted`, `not-directory`,
-`symlink-component`, `not-regular`, `outside-repo`, `report-unwritable`, or
+`symlink-component`, `not-regular`, `outside-repo`, `report-unwritable`, `too-large`, or
 `worktree-too-large`. See the initial checks below for which conditions produce
 these entries. Built-in findings remain in `checks`.
 
@@ -788,8 +808,9 @@ behavior:
    `precheck` does not check backend availability or add it to `entry`.
 6. An unusable report location produces `path-exhausted`, `not-directory`,
    `symlink-component`, `not-regular`, `outside-repo` for insufficient
-   permissions, or `report-unwritable`. `audit` exits 3 with the reason.
+   permissions, `too-large`, or `report-unwritable`. `audit` exits 3 with the reason.
    `precheck` exits 0 and includes the same reason in `entry`.
+   An existing file over 8 MiB at a candidate report path produces `too-large`.
 7. With `--full`, an `anchors/` symbolic link, regular file, or directory
    with mode `000` produces `symlink-component`, `not-directory`, or
    `outside-repo`, respectively. `audit` exits 3 with the reason.
@@ -802,6 +823,9 @@ behavior:
    exit 3 with `precheck-blocking` and include the blocking findings in
    `checks`. `precheck` exits 0 and includes the built-in findings in
    `checks`, including any findings that are not blocking.
+10. When opening a run after the initial checks, `audit` exits 3 with
+    `symlink-component` for a symlink at `lease.json` or `not-regular` for any
+    other non-regular `lease.json`. `precheck` does not open a run.
 
 The initial link checks in `audit` and `precheck` accept a missing target only
 if it is `.claude/state/`, `.claude/state/docaudit/`, its `anchors/` or `runs/`
@@ -935,7 +959,8 @@ invocation always exits 0 and prints either nothing
 or one hook JSON line with `systemMessage` and `hookSpecificOutput`
 (`hookEventName: SessionStart` and `additionalContext`). The hook is defined
 in `hooks/hooks.json`. When opted in, the hook skips fetching tags if the last
-fetch attempt used the same source less than 24 hours ago, even if that attempt
+fetch attempt by the hook or `update check` used the same source less than
+24 hours ago, even if that attempt
 failed. The check records only the most recent attempt, so changing sources
 triggers a fetch.
 
@@ -1408,6 +1433,9 @@ L-PROJECT always provides four read-only built-ins over the sealed corpus:
   decoded form. A token none of whose bases counts is ignored; a token is a
   non-blocking WARN only when at least one base counted and none of the
   tried forms names an existing repository-relative target.
+  Starting with 2.4.1, `existence` accepts symlinks to existing files or
+  directories inside the repository, with WARN still reported for symlinks
+  that point outside the repository, have missing targets, or form cycles.
 - `orphan` issues a non-blocking WARN when a corpus document has no direct
   one-hop link from another corpus document or an index file. Documents listed
   in `documentChecks.indexFiles` are exempt. One-document corpora record
