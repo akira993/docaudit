@@ -160,16 +160,17 @@ def _resolve(doc, target):
     return value, outside
 
 
-def _exists_inside(root, rel, *, allow_missing=False):
+def _exists_inside(root, rel, *, allow_missing=False, follow_symlinks=False):
     target = os.path.join(root, rel)
     try:
         if os.path.commonpath((os.path.realpath(target), os.path.realpath(root))) != os.path.realpath(root):
             return False
-        current = root
-        for part in rel.split("/"):
-            if part in ("", "."): continue
-            current = os.path.join(current, part)
-            if stat.S_ISLNK(os.lstat(current).st_mode): return False
+        if not follow_symlinks:
+            current = root
+            for part in rel.split("/"):
+                if part in ("", "."): continue
+                current = os.path.join(current, part)
+                if stat.S_ISLNK(os.lstat(current).st_mode): return False
         return os.path.isfile(target) or os.path.isdir(target)
     except FileNotFoundError:
         return allow_missing
@@ -210,7 +211,7 @@ def _resolve_token(token, root):
         for candidate in candidates:
             last = candidate
             relative = posixpath.normpath(candidate.lstrip("/"))
-            if _exists_inside(root, relative):
+            if _exists_inside(root, relative, follow_symlinks=True):
                 return True, candidate
     return (False, last) if last is not None else (None, None)
 

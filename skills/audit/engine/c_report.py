@@ -102,6 +102,11 @@ def _previous_line(finding, previous, change_set_hash):
     return "  - " + re.sub(r": (?=(?:PASS|WARN|FAIL) | None)", "： ", line)
 
 
+def _escape_finding_markers(line):
+    line = re.sub(r": (PASS|WARN|FAIL) ", r": \1&#32;", line)
+    return line.replace(":  None", ": &#32;None")
+
+
 def render(facts):
     date=_date(facts["runId"]); verdict,reason,refused_checks=_decision(facts)
     docaudit={"schema":REPORT_SCHEMA,"runId":facts["runId"],"profileName":facts["profileName"],"verdict":verdict}
@@ -129,8 +134,21 @@ def render(facts):
                 parts.append(f"engine {version} → {current_version}")
             if parts: lines.append(f"- 基準との違い: {'、'.join(parts)}。内容が同じ文書でも、判定が同じになるとは限りません。")
     lines += ["",REPORT_SECTIONS[2],f"- corpus: {len(facts.get('corpus',[]))}",f"- changed: {len(changed)}",f"- impacted: {len(impacted)}"]
-    lines += ["- "+x.get("path",str(x)) for x in impacted]
-    finding_lines=[]; redacted=0
+    for x in impacted:
+        name = str(x.get("path", str(x)))
+        line = "- " + " ".join(name.splitlines())
+        line = re.sub(r"^- skipped: ", "- skipped:&#32;", line)
+        lines.append(_escape_finding_markers(line))
+    redacted=0
+    for warning in facts.get("warnings", []):
+        if warning.startswith("corpus-skipped:"):
+            _, skip_reason, path = warning.split(":", 2)
+            path, count = redact(path)
+            path = " ".join(path.splitlines())
+            # Keep skipped rows out of the finding search in present.md.
+            lines.append(_escape_finding_markers(f"- skipped: {path} ({skip_reason})"))
+            redacted += count
+    finding_lines=[]
     document_counts = {"PASS": 0, "WARN": 0, "FAIL": 0, None: 0}
     other_count = 0
     previous = facts.get("previousJudgements", {})
