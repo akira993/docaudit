@@ -31,13 +31,17 @@ segment (a parent-directory reference) or begin with an absolute path.
 of external tools is discovered by the engine rather than configured here.
 
 Starting with 2.4.1, the scope records `corpus-skipped:<reason>:<path>` in
-`warnings` for each otherwise eligible Git-listed path that contains a symlink
-or is not a regular file. The reason is `symlink-component` or `not-regular`.
+`warnings` for each otherwise eligible Git-listed path whose attribute check
+returns `symlink-component` (a symlink in the path) or `not-regular` (the opened
+file is not a regular file).
 Matching symlinks to directories and Git submodule directories also produce
 warnings. An untracked symlink can appear in Git's list. An untracked FIFO does
 not. A tracked document missing from the working tree produces no skip warning.
 Paths that match `corpus.excludeDocGlobs` produce no skip warning. These warnings
 do not change the verdict, exit status, or whether a report is published.
+For file types that the OS refuses to open during the check (for example,
+Unix sockets), scope calculation still stops with `corpus-unreadable:<path>` and
+produces no skip warning, as in 2.4.0 and earlier.
 
 ### Worktree changes made by other tools
 
