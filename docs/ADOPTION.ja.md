@@ -11,7 +11,7 @@ English: [ADOPTION.md](ADOPTION.md)
 1. plugin を一度だけ install し（README の「Install」）、新しい Claude Code session を開く。
 2. リポジトリに `.claude/docaudit.json` を作り（第 4 節）、commit する。
 3. 監査前に組み込み検査の所見をもとに文書を直したいときは、`/docaudit:preflight --full` を実行し、適用する修正案を承認する。監査の判定基準でも文書を読みたいときは `--deep` を加える。`/docaudit:audit --full` を実行する。公開された report を読み、指摘された文書を直す。
-4. run が `CONSISTENT` で終わるまで `/docaudit:audit --full` を繰り返す。その run が最初の anchor を書く。`NEEDS_FIX` が文書判定だけで止まる場合は `/docaudit:audit --full --accept-baseline` で baseline を受理し、以後は incremental にできる。切れたローカルリンク、失敗した project check、その他の文書判定以外の blocking は受理されないため、report の所見を先に直す。
+4. run が `CONSISTENT` で終わるまで `/docaudit:audit --full` を繰り返す。その run が最初の anchor を書く。`NEEDS_FIX` が文書判定だけで止まる場合は `/docaudit:audit --full --accept-baseline` で baseline を受理し、以後は incremental にできる。組み込み検査が切れたローカルリンクを見つけると、`audit` は run を開く前に終了値 3、理由 `precheck-blocking` で止まる。このとき report は出ない。`/docaudit:audit` の `checks` に表示されたリンクを直す。project check が失敗した場合や、ほかに文書判定以外の blocking の所見がある場合は、baseline の受理に進む前に report の所見を直す。
 5. 以後は変更のたびに `/docaudit:audit` を実行する。変更の影響を受ける文書を判定し、`changes.regressionRecheck` が有効なら、この profile で最新の判定が `FAIL` の文書も判定する。有効な組み込み `L-PROJECT` チェックは、影響文書だけに限らず corpus の文書を調べる。
 
 1.0.1 への更新時は `.mdq/` が除外されたため、開いている run を `resume <runId> --abandon` で閉じる必要がありました。当時、閉じずに再開した run は、旧 scope に `.mdq/` 配下のパスが含まれていれば `REFUSED seal-drift`、旧版の作業木の記録だけに含まれていれば `REFUSED worktree-modified` になりました。どちらの場合も、監査の再実行で回復できました。
@@ -131,8 +131,8 @@ Git への確認が失敗した場合や path の差分を復元できない場�
 リポジトリに legacy な .claude/doc-audit.json が残っている場合、`migrate` サブコマンドが変換します。
 
 ```sh
-python3 ~/.claude/skills/docaudit/skills/audit/engine migrate --dry-run --repo-root .   # 変換内容を表示。終了値 1 = 変換不可
-python3 ~/.claude/skills/docaudit/skills/audit/engine migrate --repo-root .             # 対象が無いときだけ .claude/docaudit.json を書く
+python3 -B ~/.claude/skills/docaudit/skills/audit/engine migrate --dry-run --repo-root .   # 変換内容を表示。終了値 1 = 変換不可
+python3 -B ~/.claude/skills/docaudit/skills/audit/engine migrate --repo-root .             # 対象が無いときだけ .claude/docaudit.json を書く
 ```
 
 dry run は `convertible`・`not-convertible`・`unchanged` のいずれかの結果と、変換後の設定、`counts`（legacy 履歴の件数・last-run 記録の有無・破棄されたキーの一覧）、読んだ入力とそのハッシュ、`anchor`（移行されない）、`runOpen` を表示します。プロジェクトの事実（文書 glob・差分 glob・impact map・report path・front matter と index の設定・ヒューリスティクス・唯一情報源の項目）は 1.0.0 のキーに対応付けられ、ヒューリスティクスは以前の版の既定値を補って書かれます。旧 install の詳細・コマンド対応・任意ツールを記述していたキーは破棄されます。1.0.0 はツールの利用可能性を設定ではなく検出で決めるためです。対応の全表は CONFIG-1.0.0.md の「Old-key disposition」にあります。
@@ -166,12 +166,12 @@ skill は engine を `--ask-backend` 付きで起動します（下の「backend
 Claude Code の外では同じ run をコマンドとして実行します。Claude Code の agent が使えないため、Codex backend か設定済みの agy が必要です（`--backend agy` または `--backend codex` で選べます）。
 
 ```sh
-python3 ~/.claude/skills/docaudit/skills/audit/engine audit --full --profile standard --repo-root /path/to/repo
+python3 -B ~/.claude/skills/docaudit/skills/audit/engine audit --full --profile standard --repo-root /path/to/repo
 ```
 
-読み取り専用の下見には `python3 ~/.claude/skills/docaudit/skills/audit/engine scope --repo-root /path/to/repo` を実行します。`--full`・`--profile focused|standard|extended`・`--repo-root` を受け付け、既定値と設定・anchor・履歴・profile の選択は `audit` と同じです。`changed`・`impacted`・文書ごとの `provenance`（`self`・`regression` を含む）を、`scope.json` と同じ形の JSON 1 つとして出力します。run を開かず、lease・mutex を取らず、リポジトリ・state・report の file やディレクトリを作成・変更せず、モデルや外部の backend CLI を呼ばず、作業木の整合性を照合しません。計算できれば終了値 0、計算や設定の問題で拒否するときは run 開始前と同じ `reason` 付きの拒否 JSON と終了値 3 を返します。
+読み取り専用の下見には `python3 -B ~/.claude/skills/docaudit/skills/audit/engine scope --repo-root /path/to/repo` を実行します。`--full`・`--profile focused|standard|extended`・`--repo-root` を受け付け、既定値と設定・anchor・履歴・profile の選択は `audit` と同じです。`changed`・`impacted`・文書ごとの `provenance`（`self`・`regression` を含む）を、`scope.json` と同じ形の JSON 1 つとして出力します。run を開かず、lease・mutex を取らず、リポジトリ・state・report の file やディレクトリを作成・変更せず、モデルや外部の backend CLI を呼ばず、作業木の整合性を照合しません。計算できれば終了値 0、計算や設定の問題で拒否するときは run 開始前と同じ `reason` 付きの拒否 JSON と終了値 3 を返します。
 
-同じ範囲に組み込み検査の所見を加えるには、`python3 ~/.claude/skills/docaudit/skills/audit/engine precheck --repo-root /path/to/repo` を実行します。引数は `scope` と同じです。状態を書き込まず、モデルや外部の判定役も呼びません。`projectLayer` が true なら、`checks` には `impacted` の外も含む監査対象全体の所見が入り、`projectChecksSkipped` には実行を省いた設定済みの検査の件数が入ります。Claude Code で `/docaudit:preflight` を実行すると、`precheck` の所見を表示し、会話モデルが文書の直し案を作ります。`ignoredNotTolerated` の一覧から許容する場所も選べます。Git が場所の中身だけを無視し、場所そのものは無視していないときは、リポジトリ直下の `.gitignore` に足す規則と組で選びます。承認された変更だけを適用し、`precheck` を再実行します。`--deep` を加えると、修正の承認前に監査の判定基準でも影響対象の文書を読みます。どちらの手順でも `audit` と `resume` は実行しません。preflight は承認を受けてリポジトリ直下の `.gitignore` を編集できます。変更のステージへの追加や commit は行いません。
+同じ範囲に組み込み検査の所見を加えるには、`python3 -B ~/.claude/skills/docaudit/skills/audit/engine precheck --repo-root /path/to/repo` を実行します。引数は `scope` と同じです。状態を書き込まず、モデルや外部の判定役も呼びません。`projectLayer` が true なら、`checks` には `impacted` の外も含む監査対象全体の所見が入り、`projectChecksSkipped` には実行を省いた設定済みの検査の件数が入ります。Claude Code で `/docaudit:preflight` を実行すると、`precheck` の所見を表示し、会話モデルが文書の直し案を作ります。`ignoredNotTolerated` の一覧から許容する場所も選べます。Git が場所の中身だけを無視し、場所そのものは無視していないときは、リポジトリ直下の `.gitignore` に足す規則と組で選びます。承認された変更だけを適用し、`precheck` を再実行します。`--deep` を加えると、修正の承認前に監査の判定基準でも影響対象の文書を読みます。どちらの手順でも `audit` と `resume` は実行しません。preflight は承認を受けてリポジトリ直下の `.gitignore` を編集できます。変更のステージへの追加や commit は行いません。
 
 先回り修正の読み取りと監査の判定を別々に行うのは、監査が先回り修正と独立に、修正後の文書を確かめるためです。監査の判定基準でモデルが文書を読む費用が先回り修正と監査の両方でかかるのは、`--deep` を選んだときだけです。
 
@@ -351,10 +351,28 @@ skill は前の session から残った run を回復しません。手作業か
 | 終了値 3・`report-unwritable` | 報告書の置き場の書き込み権限または検索権限がない。条件と確認順は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照 | 権限を直すか、書き込める `report.path` に変えて再実行する |
 | 終了値 3・`history-corrupt`、`not-directory`、`OSError`、`outside-repo`、`PermissionError`、`symlink-component` | `history.jsonl` か anchor ファイルを読む処理、または `--full` の `anchors/` の点検が返した理由。条件と確認順は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照 | 記録を直して監査をやり直す（第 11 節） |
 | 終了値 3・`not-directory`、`symlink-component`、`not-regular`、`too-large`、`outside-repo`（報告書のパスを決める処理） | 条件と確認順は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照 | `report.path` を変えるか、問題のディレクトリやファイルを直す。`too-large` の場合は 8 MiB を超える既存ファイルを移すか、`report.path` を変える |
-| 終了値 3・`not-regular` または `symlink-component`（run を開く処理） | engine が `.claude/state/docaudit/` にあるロックファイル `mutex` または `lease` を拒否した。点検の条件と拒否後に残る状態は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照 | 監査や再開がそのファイルを使っていないときに取り除くか、通常のファイルに置き換える。ロックファイルがなければ engine が作る |
-| 終了値 3・`not-regular` または `symlink-component`（run を開く処理） | engine が `.claude/state/docaudit/run-open.json` を通常のファイルとして読めず、開いている run を確認する前に止まった | 元の run の記録を通常のファイルとして復元する。記録を取り除くと、engine は再開や放棄の対象となる run を見つけられない |
-| 終了値 3・`not-regular` または `symlink-component`（run を開く処理） | engine が既存の `.claude/state/docaudit/lease.json` を書き込み前に拒否した | 問題のファイルを取り除くか、通常のファイルに置き換える。engine は次の run を開くときに書き込む |
-| 終了値 3・`not-regular` または `symlink-component`（run を開く処理） | engine が `running` の記録を見つけ、`lease` のロックを取った後で `.claude/state/docaudit/runs/<runId>/journal.jsonl` を通常のファイルとして読めず、`interrupted` を追記する前に止まった | 元の journal を通常のファイルとして、symlink を含まないパスに復元する。journal を取り除くと、engine が読もうとしたときに `journal-corrupt` になる |
+| `audit` で run を開くとき（終了値 3、`symlink-component`、`runId: null`） | `.claude/state` または `.claude/state/docaudit` が symlink | 元のフォルダに戻して `audit` をやり直す |
+| `audit` で run を開くとき（終了値 3、`symlink-component`、`runId: null`） | `.claude/state/docaudit/runs/` が symlink。engine はすでに `lease.json` を書き換えている | 元の `runs/` フォルダに戻して `audit` をやり直す |
+| `audit` で run を開くとき（終了値 3、`outside-repo`、`runId: null`） | `.claude/state/docaudit/` の `mutex` の位置にフォルダがある。点検の条件と拒否後に残る状態は[設定リファレンスの終了値の節](CONFIG-1.0.0.md#cli-result-and-exit-status)を参照 | 元のロックファイルを通常のファイルとして復元し、`audit` をやり直す |
+| `audit` で run を開くとき（終了値 3、`outside-repo`、`runId: null`） | `.claude/state/docaudit/lease` の位置にフォルダがあり、run の記録がないか、記録が `closed` または `running`。`awaiting-external-backend` の記録があれば `lease` を確認する前に `run-awaiting-external` で止まる | 元のロックファイルを通常のファイルとして復元し、`audit` をやり直す |
+| `audit` で run を開くとき（終了値 3、`runId: null`） | `.claude/state/docaudit/mutex` が symlink（`symlink-component`）または FIFO（`not-regular`） | 元のロックファイルを通常のファイルとして復元し、`audit` をやり直す |
+| `audit` で run を開くとき（終了値 3、`runId: null`） | `.claude/state/docaudit/lease` が symlink（`symlink-component`）または FIFO（`not-regular`）で、run の記録がないか、記録が `closed` または `running` | 元のロックファイルを通常のファイルとして復元し、`audit` をやり直す |
+| `audit` で run を開くとき（終了値 3、`runId: null`） | `.claude/state/docaudit/run-open.json` が symlink（`symlink-component`）または FIFO（`not-regular`） | 元の run の記録を通常のファイルとして復元し、`audit` をやり直す |
+| `audit` で run を開くとき（終了値 3、`runId: null`） | `.claude/state/docaudit/lease.json` が FIFO（`not-regular`）または symlink（`symlink-component`）で、run の記録がないか、記録が `closed` | 問題の `lease.json` を取り除いて `audit` をやり直す。engine は次の run を開くときにファイルを書く |
+| `audit` で run を開くとき（終了値 3、`runId: null`） | `running` の run の `.claude/state/docaudit/runs/<runId>/journal.jsonl` が symlink（`symlink-component`）または FIFO（`not-regular`） | 元の journal を通常のファイルとして復元する。再試行した `audit` は `run-interrupted-resume-required` まで進める |
+| `resume`（終了値 3、`symlink-component`、`runId: null`） | `.claude/state/docaudit/runs/<runId>/journal.jsonl` が symlink | 元の journal を通常のファイルとして復元し、`resume` をやり直す |
+| `resume`（終了値 3、`runId: null`） | `.claude/state/docaudit/lease.json` が FIFO（`not-regular`）または symlink（`symlink-component`） | 元の `lease.json` を通常のファイルとして復元し、`resume` をやり直す |
+| `resume`（終了値 3、`outside-repo`、`runId: null`） | `.claude/state/docaudit/` の `mutex` または `lease` の位置にフォルダがある | 元のロックファイルを通常のファイルとして復元し、`resume` をやり直す |
+| `resume`（終了値 3、`runId: null`） | `.claude/state/docaudit/` の `mutex` または `lease` が symlink（`symlink-component`）または FIFO（`not-regular`） | 元のロックファイルを通常のファイルとして復元し、`resume` をやり直す |
+| `resume`（終了値 3、`symlink-component`、`runId: null`） | `.claude/state/docaudit/run-open.json` が symlink | 元の run の記録を通常のファイルとして復元し、`resume` をやり直す |
+| `resume --abandon`（終了値 0、`abandoned`、その run の `runId`） | `running` の run の `.claude/state/docaudit/runs/<runId>/` に `journal.jsonl` がない。放棄で run が閉じ、outcome は `undecided` になる | 次の `audit` を実行でき、終了値 0 で終えられる |
+| `resume --abandon`（終了値 4、`symlink-component`、`runId: null`） | `running` の run の `journal.jsonl` が symlink | 元の journal を通常のファイルとして復元し、`resume --abandon` をやり直す |
+| `resume --abandon`（終了値 0、`abandoned`、その run の `runId`） | `.claude/state/docaudit/lease.json` が FIFO または symlink。放棄でこのファイルは変わらない | 次の `audit` はこのパスを拒否する。`audit` の `lease.json` の行に従う |
+| `resume --abandon`（終了値 4、`outside-repo`、`runId: null`） | `.claude/state/docaudit/` の `mutex` の位置にフォルダがある | 元のロックファイルを通常のファイルとして復元し、`resume --abandon` をやり直す |
+| `resume --abandon`（終了値 4、`outside-repo`、`runId: null`） | run の記録が `running` で、`.claude/state/docaudit/` の `lease` の位置にフォルダがある | 元のロックファイルを通常のファイルとして復元し、`resume --abandon` をやり直す |
+| `resume --abandon`（終了値 4、`runId: null`） | `.claude/state/docaudit/mutex` が symlink（`symlink-component`）または FIFO（`not-regular`） | 元のロックファイルを通常のファイルとして復元し、`resume --abandon` をやり直す |
+| `resume --abandon`（終了値 4、`runId: null`） | run の記録が `running` で、`.claude/state/docaudit/lease` が symlink（`symlink-component`）または FIFO（`not-regular`） | 元のロックファイルを通常のファイルとして復元し、`resume --abandon` をやり直す |
+| `resume --abandon`（終了値 4、`symlink-component`、`runId: null`） | `.claude/state/docaudit/run-open.json` が symlink | 元の run の記録を通常のファイルとして復元し、`resume --abandon` をやり直す |
 | `undecided backend-failed` | Codex・agy で検証した文書がすべての試行に失敗した（例: agy にログインしていない、Codex のアカウントが `gpt-6.1-sol` を使えない）、または `L-ADVERSARIAL`・`L-SECURITY`・`L-CLAIM` の Codex 評価がすべての試行に失敗したか、最初の試行前に私用の一時ディレクトリを作れなかった | 文書の `failure` 記録と `model-call` 記録、または層の `model-call` 記録で理由を確認する。ただし `tmp-unavailable` で終わった文書には `model-call` 記録がない。一時ディレクトリも確認する。失敗した Codex・agy の試行では、`model-call` 記録に `stderrTail` があればエラー出力の末尾も確認する |
 | `undecided tmp-unavailable` | Codex・agy で検証する文書のすべてで private な一時ディレクトリを作れず、試行が始まらなかった。または `projectChecks` が自分の private な一時ディレクトリを作れなかった | 一時ディレクトリに書き込めるか確かめて再実行する。前者の場合、文書に `failure`・`model-call` 記録はない |
 | `undecided external-incomplete` | Claude Code の agent で検証した文書が 3 回目の request の後も未解決 | request と response の記録を確認し、外部の処理を直して再実行する |

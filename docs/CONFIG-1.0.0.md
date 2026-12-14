@@ -37,8 +37,12 @@ file is not a regular file).
 Matching symlinks to directories and Git submodule directories also produce
 warnings. An untracked symlink can appear in Git's list. An untracked FIFO does
 not. A tracked document missing from the working tree produces no skip warning.
-Paths that match `corpus.excludeDocGlobs` produce no skip warning. These warnings
-do not change the verdict, exit status, or whether a report is published.
+After matching `corpus.docGlobs`, scope excludes paths matching
+`corpus.excludeDocGlobs`, report paths matching the `report.path` pattern
+unless `corpus.auditReportsInCorpus` is `true`, and tool paths (`.git`
+and its contents) before checking file attributes. These excluded paths
+produce no skip warning. Skip warnings do not change the verdict, exit
+status, or whether a report is published.
 For file types that the OS refuses to open during the check (for example,
 Unix sockets), scope calculation still stops with `corpus-unreadable:<path>` and
 produces no skip warning, as in 2.4.0 and earlier.
@@ -700,7 +704,7 @@ overwrite a report. A `tmp-conflict` is recorded as undecided
 
 ## CLI result and exit status
 
-`python3 ~/.claude/skills/docaudit/skills/audit/engine scope --repo-root /path/to/repo` previews the scope using the same configuration, anchor, history, and profile selection as `audit`. It accepts `--full`, `--profile focused|standard|extended`, and `--repo-root` with the same defaults as `audit`, but no positional profile. Success prints one JSON object in the `scope.json` structure and exits 0; calculation or configuration refusal prints the pre-run refusal JSON (`nextAction: abort`, null `runId` and `outcome`, and `reason`) and exits 3. It opens no run, takes no lease or mutex, writes no repository, state, or report files or directories, invokes no model or external backend CLI, and performs no worktree integrity check.
+`python3 -B ~/.claude/skills/docaudit/skills/audit/engine scope --repo-root /path/to/repo` previews the scope using the same configuration, anchor, history, and profile selection as `audit`. It accepts `--full`, `--profile focused|standard|extended`, and `--repo-root` with the same defaults as `audit`, but no positional profile. Success prints one JSON object in the `scope.json` structure and exits 0; calculation or configuration refusal prints the pre-run refusal JSON (`nextAction: abort`, null `runId` and `outcome`, and `reason`) and exits 3. It opens no run, takes no lease or mutex, writes no repository, state, or report files or directories, invokes no model or external backend CLI, and performs no worktree integrity check.
 
 `precheck` accepts the same flags and uses the same read-only calculation as
 `scope`. A successful check exits 0 with one JSON object:
@@ -773,7 +777,8 @@ If `run-open.json` exists but cannot be read, or the value is not a JSON object
 with string `state` and `runId` fields, `audit` also skips the initial checks
 and leaves handling to the run-opening code, as in 2.1.0. The result depends on
 the failure, with observed results of status 3 and `journal-corrupt` or
-status 4 and `JSONDecodeError`. For this condition `precheck` exits 0 and adds
+status 4 and `JSONDecodeError`. For a symlink or FIFO at `run-open.json`,
+see item 10 below. For this condition `precheck` exits 0 and adds
 no item to `entry` for the record. An absent `run-open.json` or a JSON object
 with string `state` and `runId` fields and `state` equal to `closed` lets the
 checks continue.
@@ -833,34 +838,49 @@ behavior:
    exit 3 with `precheck-blocking` and include the blocking findings in
    `checks`. `precheck` exits 0 and includes the built-in findings in
    `checks`, including any findings that are not blocking.
-10. The run-opening code checks `mutex` and then `run-open.json` under
-    `.claude/state/docaudit/`. If the record says `running`, the engine checks
+10. The run-opening code opens `.claude/state/docaudit/` and checks `mutex`
+    and then `run-open.json`. If the record says `running`, the engine checks
     `lease` and, if it acquires the lock, reads `runs/<runId>/journal.jsonl`
     before appending `interrupted`. An `awaiting-external-backend` record stops
     the process before it checks `lease`. To start a new run, the engine checks
-    `lease`, recovers state temporaries, then checks the destination `lease.json`
-    before writing it.
+    `lease`, recovers state temporaries, checks and writes `lease.json`, then
+    opens `runs/`.
 
-    These file checks reject a symlink with `symlink-component`. They return
-    `not-regular` if the engine opens a non-regular file or finds one at the
-    `lease.json` destination. A failure to open a lock file can produce another
-    reason, such as `outside-repo` when opening a directory returns `EISDIR`.
-    For either `symlink-component` or `not-regular` from these checks, `audit`
-    exits 3 with `nextAction` set to `abort` and `runId` set to `null`. This
-    refusal leaves `run-open.json` unchanged and creates no new run directory.
-    The engine can create the state directory or missing lock files before it
-    refuses. It stops before checking for an open run if `run-open.json` is the
-    cause, and before appending `interrupted` if it rejects the existing journal
-    on read. `precheck` does not open a run.
+    When opening a run, `audit` exits 3 with `nextAction: abort` and
+    `runId: null` in the following cases. The refusal leaves `run-open.json`
+    unchanged and creates no new run directory. The engine can create the
+    state directory or missing lock files before it refuses.
 
-    Once no audit or resume is using an offending `mutex` or `lease`, remove
-    that file or replace it with a regular file. The engine creates missing
-    lock files. Remove an offending `lease.json` or replace it with a regular
-    file. The engine writes it when opening the next run. Restore the original
-    `run-open.json` record as a regular file to preserve the reference to the
-    run for resume or abandonment. Restore the original `journal.jsonl` as a
-    regular file at a path free of symlinks. Removing it leads to
-    `journal-corrupt` when the engine tries to read it.
+    - A symlink at `.claude/state` or `.claude/state/docaudit` returns
+      `symlink-component`. Restore the original directory and retry `audit`.
+    - A symlink at `.claude/state/docaudit/runs/` returns `symlink-component`
+      after the engine rewrites `lease.json`. Restore the original `runs/`
+      directory and retry `audit`.
+    - A directory at `.claude/state/docaudit/mutex` returns `outside-repo`.
+      A symlink there returns `symlink-component`, and a FIFO returns
+      `not-regular`. Restore the original lock file as a regular file and
+      retry `audit`.
+    - If the run record is absent, `closed`, or `running`, a directory at
+      `.claude/state/docaudit/lease` returns `outside-repo`, a symlink returns
+      `symlink-component`, and a FIFO returns `not-regular`. An
+      `awaiting-external-backend` record causes `run-awaiting-external` before
+      the engine checks `lease`. Restore the original lock file as a regular
+      file and retry `audit`.
+    - A symlink at `.claude/state/docaudit/run-open.json` returns
+      `symlink-component`, and a FIFO there returns `not-regular`. The engine
+      stops before checking for an open run. Restore the original record as a
+      regular file and retry `audit`.
+    - If the run record is absent or `closed`, a FIFO at
+      `.claude/state/docaudit/lease.json` returns `not-regular`, and a symlink
+      returns `symlink-component`. Remove the offending `lease.json` and
+      retry `audit`. The engine writes the file when it opens the next run.
+    - For a `running` record, a symlink at `runs/<runId>/journal.jsonl`
+      under `.claude/state/docaudit/` returns `symlink-component`, and a FIFO
+      returns `not-regular`. The engine stops before appending `interrupted`.
+      Restore the original journal as a regular file. On retry, `audit` can
+      reach `run-interrupted-resume-required`.
+
+    `precheck` does not open a run.
 
 The initial link checks in `audit` and `precheck` accept a missing target only
 if it is `.claude/state/`, `.claude/state/docaudit/`, its `anchors/` or `runs/`
@@ -885,9 +905,22 @@ include `backend-invalid` for a `--backend` value other than `agy`,
 `runId`: status 3 for `audit` and `resume`, but status 4 for `migrate` that
 reaches writes (simulated on macOS by removing `fcntl.F_GETPATH`; not run on a
 Linux machine). With `--ask-backend`, no `--backend`, and at least two usable backends, `audit` returns the `choose-backend` question with status 0 after the initial checks pass. Resume refusals before the transition to running
-include `run-not-found`, `run-closed`, `resume-in-progress`, and `mutex-timeout`;
-a timeout while opening a run also returns 3 with a null `runId`. For
-engine-handled interruptions after a run opens or a resume starts, status 4
+include `run-not-found`, `run-closed`, `resume-in-progress`, and `mutex-timeout`.
+A timeout while opening a run also returns 3 with a null `runId`.
+
+`resume` also exits 3 with `runId: null` for these paths under
+`.claude/state/docaudit/`. Restore the original file as a regular file at
+the named path and retry `resume`.
+
+| Path and condition | Reason |
+| --- | --- |
+| `runs/<runId>/journal.jsonl` is a symlink | `symlink-component` |
+| `lease.json` is a FIFO or symlink | `not-regular` for a FIFO, `symlink-component` for a symlink |
+| A directory occupies the `mutex` or `lease` path | `outside-repo` |
+| `mutex` or `lease` is a symlink or FIFO | `symlink-component` for a symlink, `not-regular` for a FIFO |
+| `run-open.json` is a symlink | `symlink-component` |
+
+For engine-handled interruptions after a run opens or a resume starts, status 4
 means the run cannot proceed or record an outcome; a profile refusal such as
 `capability-missing:<layer>` after opening or starting a resume returns status 4
 with that run's `runId` and leaves it open. Other cases include a later
@@ -895,9 +928,31 @@ with that run's `runId` and leaves it open. Other cases include a later
 result carries that run's `runId`, and the run stays open for resume or abandon;
 it does not reach `closed`. If a resume or abandon attempt fails to read or
 validate `history.jsonl`, that attempt stops before closing the run. Abandonment
-rejected for `history-corrupt`, or `PermissionError` or `OSError` while reading history,
-returns status 4 with a null `runId`. Operating-system errors
-and rejected writes can also interrupt an opened run. Recovery-detected integrity failures are
+returns status 4 with `runId: null` for `history-corrupt`, or for
+`PermissionError` or `OSError` while reading history. `resume --abandon`
+also returns status 4 with `runId: null` for these paths under
+`.claude/state/docaudit/`. Restore the original file as a regular file at
+the named path and retry `resume --abandon`.
+
+| Path and condition | Reason |
+| --- | --- |
+| `runs/<runId>/journal.jsonl` for a `running` run is a symlink | `symlink-component` |
+| A directory occupies the `mutex` path | `outside-repo` |
+| The run record says `running` and a directory occupies the `lease` path | `outside-repo` |
+| `mutex` is a symlink or FIFO | `symlink-component` for a symlink, `not-regular` for a FIFO |
+| The run record says `running` and `lease` is a symlink or FIFO | `symlink-component` for a symlink, `not-regular` for a FIFO |
+| `run-open.json` is a symlink | `symlink-component` |
+
+If `runs/<runId>/journal.jsonl` is absent for a `running` run,
+`resume --abandon` closes it with status 0, reason `abandoned`, outcome
+`undecided`, and that run's `runId`. The next `audit` can run and exit
+with status 0. When `lease.json` is a FIFO or symlink, `resume --abandon`
+also exits 0 with `abandoned` and the run's `runId`. It leaves `lease.json`
+untouched. The next `audit` refuses that path. Follow the `lease.json`
+instructions in item 10.
+
+Operating-system errors and rejected writes can also interrupt an opened run.
+Recovery-detected integrity failures are
 recorded in history and closed with status 0. Resume also reconciles a
 recorded outcome and any missing anchor step before closing it.
 
