@@ -920,7 +920,8 @@ the named path and retry `resume --abandon`.
 | Path and condition | Reason |
 | --- | --- |
 | `runs/<runId>/journal.jsonl` for a `running` run is a symlink | `symlink-component` |
-| A directory occupies the `mutex` or `lease` path | `outside-repo` |
+| A directory occupies the `mutex` path | `outside-repo` |
+| The run record says `running` and a directory occupies the `lease` path | `outside-repo` |
 | `run-open.json` is a symlink | `symlink-component` |
 
 If `runs/<runId>/journal.jsonl` is absent for a `running` run,

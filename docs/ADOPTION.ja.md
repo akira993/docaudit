@@ -362,7 +362,8 @@ skill は前の session から残った run を回復しません。手作業か
 | `resume --abandon`（終了値 0、`abandoned`、その run の `runId`） | `running` の run の `.claude/state/docaudit/runs/<runId>/` に `journal.jsonl` がない。放棄で run が閉じ、outcome は `undecided` になる | 次の `audit` を実行でき、終了値 0 で終えられる |
 | `resume --abandon`（終了値 4、`symlink-component`、`runId: null`） | `running` の run の `journal.jsonl` が symlink | 元の journal を通常のファイルとして復元し、`resume --abandon` をやり直す |
 | `resume --abandon`（終了値 0、`abandoned`） | `.claude/state/docaudit/lease.json` が FIFO または symlink。放棄でこのファイルは変わらない | |
-| `resume --abandon`（終了値 4、`outside-repo`、`runId: null`） | `.claude/state/docaudit/` の `mutex` または `lease` の位置にフォルダがある | 元のロックファイルを通常のファイルとして復元し、`resume --abandon` をやり直す |
+| `resume --abandon`（終了値 4、`outside-repo`、`runId: null`） | `.claude/state/docaudit/` の `mutex` の位置にフォルダがある | 元のロックファイルを通常のファイルとして復元し、`resume --abandon` をやり直す |
+| `resume --abandon`（終了値 4、`outside-repo`、`runId: null`） | run の記録が `running` で、`.claude/state/docaudit/` の `lease` の位置にフォルダがある | 元のロックファイルを通常のファイルとして復元し、`resume --abandon` をやり直す |
 | `resume --abandon`（終了値 4、`symlink-component`、`runId: null`） | `.claude/state/docaudit/run-open.json` が symlink | 元の run の記録を通常のファイルとして復元し、`resume --abandon` をやり直す |
 | `undecided backend-failed` | Codex・agy で検証した文書がすべての試行に失敗した（例: agy にログインしていない、Codex のアカウントが `gpt-6.1-sol` を使えない）、または `L-ADVERSARIAL`・`L-SECURITY`・`L-CLAIM` の Codex 評価がすべての試行に失敗したか、最初の試行前に私用の一時ディレクトリを作れなかった | 文書の `failure` 記録と `model-call` 記録、または層の `model-call` 記録で理由を確認する。ただし `tmp-unavailable` で終わった文書には `model-call` 記録がない。一時ディレクトリも確認する。失敗した Codex・agy の試行では、`model-call` 記録に `stderrTail` があればエラー出力の末尾も確認する |
 | `undecided tmp-unavailable` | Codex・agy で検証する文書のすべてで private な一時ディレクトリを作れず、試行が始まらなかった。または `projectChecks` が自分の private な一時ディレクトリを作れなかった | 一時ディレクトリに書き込めるか確かめて再実行する。前者の場合、文書に `failure`・`model-call` 記録はない |
