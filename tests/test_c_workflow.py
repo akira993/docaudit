@@ -209,11 +209,12 @@ class WorkflowContractTests(unittest.TestCase):
             self.assertEqual(digest, hashlib.sha256(target.read_bytes()).hexdigest())
 
             target.unlink()
-            outside = repo.parent / "outside-judgement.json"
-            outside.write_bytes(c_evidence.canonical_bytes(base))
-            target.symlink_to(outside)
-            self.assertEqual(c_workflow._validate_judgement(repo, request, doc)[1],
-                             "not-regular")
+            with tempfile.TemporaryDirectory() as outside_dir:
+                outside = Path(outside_dir) / "outside-judgement.json"
+                outside.write_bytes(c_evidence.canonical_bytes(base))
+                target.symlink_to(outside)
+                self.assertEqual(c_workflow._validate_judgement(repo, request, doc)[1],
+                                 "not-regular")
 
     def test_done_validation_checks_identity_documents_and_invocations(self):
         documents = [
