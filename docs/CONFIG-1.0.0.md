@@ -856,13 +856,29 @@ behavior:
     - A symlink at `.claude/state/docaudit/runs/` returns `symlink-component`
       after the engine rewrites `lease.json`. Restore the original `runs/`
       directory and retry `audit`.
-    - A directory at the `mutex` or `lease` path under
-      `.claude/state/docaudit/` returns `outside-repo`. Restore the original
-      lock file as a regular file and retry `audit`.
+    - A directory at `.claude/state/docaudit/mutex` returns `outside-repo`.
+      A symlink there returns `symlink-component`, and a FIFO returns
+      `not-regular`. Restore the original lock file as a regular file and
+      retry `audit`.
+    - If the run record is absent, `closed`, or `running`, a directory at
+      `.claude/state/docaudit/lease` returns `outside-repo`, a symlink returns
+      `symlink-component`, and a FIFO returns `not-regular`. An
+      `awaiting-external-backend` record causes `run-awaiting-external` before
+      the engine checks `lease`. Restore the original lock file as a regular
+      file and retry `audit`.
     - A symlink at `.claude/state/docaudit/run-open.json` returns
       `symlink-component`, and a FIFO there returns `not-regular`. The engine
       stops before checking for an open run. Restore the original record as a
       regular file and retry `audit`.
+    - If the run record is absent or `closed`, a FIFO at
+      `.claude/state/docaudit/lease.json` returns `not-regular`, and a symlink
+      returns `symlink-component`. Remove the offending `lease.json` and
+      retry `audit`. The engine writes the file when it opens the next run.
+    - For a `running` record, a symlink at `runs/<runId>/journal.jsonl`
+      under `.claude/state/docaudit/` returns `symlink-component`, and a FIFO
+      returns `not-regular`. The engine stops before appending `interrupted`.
+      Restore the original journal as a regular file. On retry, `audit` can
+      reach `run-interrupted-resume-required`.
 
     `precheck` does not open a run.
 
@@ -901,6 +917,7 @@ the named path and retry `resume`.
 | `runs/<runId>/journal.jsonl` is a symlink | `symlink-component` |
 | `lease.json` is a FIFO or symlink | `not-regular` for a FIFO, `symlink-component` for a symlink |
 | A directory occupies the `mutex` or `lease` path | `outside-repo` |
+| `mutex` or `lease` is a symlink or FIFO | `symlink-component` for a symlink, `not-regular` for a FIFO |
 | `run-open.json` is a symlink | `symlink-component` |
 
 For engine-handled interruptions after a run opens or a resume starts, status 4
@@ -922,13 +939,17 @@ the named path and retry `resume --abandon`.
 | `runs/<runId>/journal.jsonl` for a `running` run is a symlink | `symlink-component` |
 | A directory occupies the `mutex` path | `outside-repo` |
 | The run record says `running` and a directory occupies the `lease` path | `outside-repo` |
+| `mutex` is a symlink or FIFO | `symlink-component` for a symlink, `not-regular` for a FIFO |
+| The run record says `running` and `lease` is a symlink or FIFO | `symlink-component` for a symlink, `not-regular` for a FIFO |
 | `run-open.json` is a symlink | `symlink-component` |
 
 If `runs/<runId>/journal.jsonl` is absent for a `running` run,
 `resume --abandon` closes it with status 0, reason `abandoned`, outcome
 `undecided`, and that run's `runId`. The next `audit` can run and exit
 with status 0. When `lease.json` is a FIFO or symlink, `resume --abandon`
-also exits 0 with `abandoned` and leaves `lease.json` untouched.
+also exits 0 with `abandoned` and the run's `runId`. It leaves `lease.json`
+untouched. The next `audit` refuses that path. Follow the `lease.json`
+instructions in item 10.
 
 Operating-system errors and rejected writes can also interrupt an opened run.
 Recovery-detected integrity failures are
