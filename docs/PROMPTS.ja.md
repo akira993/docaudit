@@ -26,7 +26,7 @@ skill は位置引数の profile も受け付けます。`/docaudit:audit standa
 最新の docaudit report は、監査の JSON 結果行の `reportPath`（このリポジトリの設定の `report.path` に従う）にある。失敗した文書ごとに、食い違いとそれが矛盾しているコードを見せて、文書を正しくする最小の編集を提案して。私が承認した編集だけを適用して、それ以外は触らないで。その後 /docaudit:audit --full をもう一度実行して。
 ```
 
-期待: すべての文書が合格し、blocking な所見が残っていなければ `CONSISTENT`（切れたローカルリンクや失敗した project check があると run は `NEEDS_FIX` のままです）。`CONSISTENT` の run が profile の anchor を書き、以後の run は incremental にできます。
+期待: すべての文書が合格し、blocking な所見が残っていなければ `CONSISTENT`。組み込みの点検が切れたローカルリンクを見つけると、`audit` は run を開く前に終了値 3、reason `precheck-blocking` で止まります。`/docaudit:audit` は `checks` を示し、リンクを直すか `--no-precheck` で続けるかを尋ねます。`--no-precheck` で続けて監査が完了したときや project check が失敗したときは、run は `NEEDS_FIX` になります。`CONSISTENT` の run が profile の anchor を書き、以後の run は incremental にできます。
 
 ## 3. 変更後の通常の incremental な監査
 
@@ -57,7 +57,7 @@ Codex CLI が利用可能性検査に合格し、`enabledLayers` が 7 層すべ
 ## 6. 旧設定の移行
 
 ```
-このリポジトリには legacy な .claude/doc-audit.json がある。docaudit の migrate サブコマンドを --dry-run 付きで実行して（python3 ~/.claude/skills/docaudit/skills/audit/engine migrate --dry-run --repo-root .）、変換後の設定・counts・破棄されるキーを見せて、そこで止まって。まだ何も書かないで。
+このリポジトリには legacy な .claude/doc-audit.json がある。docaudit の migrate サブコマンドを --dry-run 付きで実行して（python3 -B ~/.claude/skills/docaudit/skills/audit/engine migrate --dry-run --repo-root .）、変換後の設定・counts・破棄されるキーを見せて、そこで止まって。まだ何も書かないで。
 ```
 
 確認後に:
@@ -81,7 +81,7 @@ Codex CLI が利用可能性検査に合格し、`enabledLayers` が 7 層すべ
 skill は前の session から残った run を回復しないので、明示的に行います。
 
 ```
-前の run が開いたままで docaudit が開始を拒否した。結果行の reason は <run-in-progress|run-awaiting-external|run-interrupted-resume-required> だった。.claude/state/docaudit/run-open.json を読んで run ID を教えて。判断はその file の state ではなく reason で行って: reason が run-in-progress なら、別の process が run を保持しているので待つように言って。run-awaiting-external か run-interrupted-resume-required なら、次のコマンドで再開して: python3 ~/.claude/skills/docaudit/skills/audit/engine resume <runId> --repo-root . 結果が nextAction invoke-workflow なら、その request に対して docaudit の検証 workflow を実行してもう一度再開して。再開が `resume-in-progress` で拒否されたら別の process が終わるのを待って再度再開して。`run-not-found` または `run-closed` ならその ID の開いている run がないので止めて伝えて。それ以外の理由（`history-corrupt` を含む）で再開が失敗し続けるなら、履歴は自分で修復せず、同じコマンドに --abandon を付けて 1 回試し、成功・失敗のいずれでも止めて、再開と放棄の両方の結果を伝えて。
+前の run が開いたままで docaudit が開始を拒否した。結果行の reason は <run-in-progress|run-awaiting-external|run-interrupted-resume-required> だった。.claude/state/docaudit/run-open.json を読んで run ID を教えて。判断はその file の state ではなく reason で行って: reason が run-in-progress なら、別の process が run を保持しているので待つように言って。run-awaiting-external か run-interrupted-resume-required なら、次のコマンドで再開して: python3 -B ~/.claude/skills/docaudit/skills/audit/engine resume <runId> --repo-root . 結果が nextAction invoke-workflow なら、その request に対して docaudit の検証 workflow を実行してもう一度再開して。再開が `resume-in-progress` で拒否されたら別の process が終わるのを待って再度再開して。`run-not-found` または `run-closed` ならその ID の開いている run がないので止めて伝えて。それ以外の理由（`history-corrupt` を含む）で再開が失敗し続けるなら、履歴は自分で修復せず、同じコマンドに --abandon を付けて 1 回試し、成功・失敗のいずれでも止めて、再開と放棄の両方の結果を伝えて。
 ```
 
 期待: run が `closed` に到達し、次の監査を始められます。放棄が成功すると、結果が記録済みでも結果行には常に `undecided abandoned` が表示されます。`history.jsonl` では、結果が未記録なら、放棄は verdict なしで run を closed として記録します（`undecided abandoned`）。中断前に結果が記録済みなら、その結果を保ち、放棄の結果は追加しません。放棄では anchor は動きません。`history.jsonl` 自体が壊れていると、放棄も `history-corrupt`（終了値 4）で失敗し、run は開いたままです。先に履歴を直してください。OS のエラーでも終了値 4 で失敗します。例は `PermissionError` と `OSError` です。`history-corrupt` を含むこれらの履歴の読み取りの失敗では、結果行の `runId` は null です。修復方法は [ADOPTION.ja.md](ADOPTION.ja.md) 第 11 節の `history-corrupt` の項を参照してください。anchor file だけが壊れている場合は放棄できます。
@@ -91,7 +91,7 @@ skill は前の session から残った run を回復しないので、明示的
 Claude Code の外では engine に Codex backend か、設定済みの agy が必要です（[ADOPTION.ja.md](ADOPTION.ja.md) の第 7 節）。何が install されているかに選択が左右されないよう backend を明示します。`--backend` を付けないと、engine は Codex と agy のうち最初に使えるものを取ります。shell やスケジューラから:
 
 ```sh
-python3 ~/.claude/skills/docaudit/skills/audit/engine audit --profile standard --backend codex --repo-root /path/to/repo
+python3 -B ~/.claude/skills/docaudit/skills/audit/engine audit --profile standard --backend codex --repo-root /path/to/repo
 ```
 
 engine の `audit` コマンドも位置引数の profile（例: `audit standard --backend codex --repo-root /path/to/repo`）を受け付け、併記時の値の一致と自動選択の規則は skill と同じです。
@@ -109,7 +109,7 @@ claude -p '/docaudit:audit --backend codex' --permission-mode acceptEdits --allo
 ## 10. 監査範囲の下見
 
 ```text
-python3 ~/.claude/skills/docaudit/skills/audit/engine scope --repo-root . を実行して、JSON の changed と impacted の文書と、文書ごとの provenance（self・regression を含む）を見せて。下見だけで止めて。
+python3 -B ~/.claude/skills/docaudit/skills/audit/engine scope --repo-root . を実行して、JSON の changed と impacted の文書と、文書ごとの provenance（self・regression を含む）を見せて。下見だけで止めて。
 ```
 
 `scope` は `--full`・`--profile focused|standard|extended`・`--repo-root` を受け付け、既定値と設定・anchor・履歴・profile の選択は `audit` と同じです。`scope` の profile 指定は `--profile` だけで、位置引数は受け付けません。`scope.json` と同じ形の JSON 1 つを出力します。run を開かず、lease・mutex を取らず、リポジトリ・state・report の file やディレクトリを作成・変更せず、モデルや外部の backend CLI を呼ばず、作業木の整合性を照合しません。計算できれば終了値 0、拒否するときは run 開始前と同じ `reason` 付きの拒否 JSON と終了値 3 を返します。run の記録や report は作りません。

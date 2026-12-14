@@ -26,7 +26,7 @@ Use this prompt to follow up on a published audit report. To check documents and
 Open the last docaudit report at the `reportPath` printed in the audit's JSON result line (it follows `report.path` in this repository's configuration). For each failing document, show me the mismatch and the code it contradicts, then propose the smallest documentation edit that makes the document correct. Apply the edits I approve, and nothing else. Then run /docaudit:audit --full again.
 ```
 
-Expected: `CONSISTENT` once every document passes and no blocking finding remains (a broken local link or a failed project check also keeps the run at `NEEDS_FIX`). The `CONSISTENT` run writes the profile's anchor, and later runs can be incremental.
+Expected: `CONSISTENT` once every document passes and no blocking finding remains. If the built-in checks find a broken local link, `audit` exits with status 3 and reason `precheck-blocking` before opening a run. `/docaudit:audit` shows `checks` and asks whether to fix the link or continue with `--no-precheck`. The run ends at `NEEDS_FIX` if you continue with `--no-precheck` and the audit completes, or if a project check fails. The `CONSISTENT` run writes the profile's anchor, and later runs can be incremental.
 
 ## 3. Regular incremental audit after a change
 
@@ -57,7 +57,7 @@ Expected: `CONSISTENT` or `NEEDS_FIX` with the confirmed claims marked as blocki
 ## 6. Migrate a legacy configuration
 
 ```
-This repository has a legacy .claude/doc-audit.json. Run the docaudit migrate subcommand with --dry-run (python3 ~/.claude/skills/docaudit/skills/audit/engine migrate --dry-run --repo-root .), show me the converted configuration, the counts, and the dropped keys, and stop. Do not write anything yet.
+This repository has a legacy .claude/doc-audit.json. Run the docaudit migrate subcommand with --dry-run (python3 -B ~/.claude/skills/docaudit/skills/audit/engine migrate --dry-run --repo-root .), show me the converted configuration, the counts, and the dropped keys, and stop. Do not write anything yet.
 ```
 
 Then, after reviewing:
@@ -81,7 +81,7 @@ Expected: an explanation and a next step. Starting with 2.2.0, `audit` can stop 
 The skill does not recover a run left over from an earlier session, so do it explicitly.
 
 ```
-docaudit refused to start because an earlier run is still open; its result line gave the reason <run-in-progress|run-awaiting-external|run-interrupted-resume-required>. Read .claude/state/docaudit/run-open.json and tell me the run ID. Decide by the reason, not by the state in that file: if the reason is run-in-progress, tell me to wait, because another process holds the run. If it is run-awaiting-external or run-interrupted-resume-required, resume it with: python3 ~/.claude/skills/docaudit/skills/audit/engine resume <runId> --repo-root . If the result says nextAction invoke-workflow, run the docaudit verification workflow for that request and resume again. If resuming returns `resume-in-progress`, wait for the other process and retry; for `run-not-found` or `run-closed`, stop and report that no run with that ID is open; if resuming keeps failing for another reason, including `history-corrupt`, do not repair history yourself; try the same command with --abandon once, then stop and report both results, whether abandon succeeds or fails.
+docaudit refused to start because an earlier run is still open; its result line gave the reason <run-in-progress|run-awaiting-external|run-interrupted-resume-required>. Read .claude/state/docaudit/run-open.json and tell me the run ID. Decide by the reason, not by the state in that file: if the reason is run-in-progress, tell me to wait, because another process holds the run. If it is run-awaiting-external or run-interrupted-resume-required, resume it with: python3 -B ~/.claude/skills/docaudit/skills/audit/engine resume <runId> --repo-root . If the result says nextAction invoke-workflow, run the docaudit verification workflow for that request and resume again. If resuming returns `resume-in-progress`, wait for the other process and retry; for `run-not-found` or `run-closed`, stop and report that no run with that ID is open; if resuming keeps failing for another reason, including `history-corrupt`, do not repair history yourself; try the same command with --abandon once, then stop and report both results, whether abandon succeeds or fails.
 ```
 
 Expected: the run reaches `closed`, and the next audit can start. A successful abandonment always displays `undecided abandoned` in the result line, even if an outcome was already recorded. In `history.jsonl`, when no outcome has been recorded, abandoning records the run as closed without a verdict (`undecided abandoned`). If an outcome was already recorded before interruption, that outcome is retained without adding an abandoned outcome. Abandonment does not move the anchor. If `history.jsonl` itself is corrupt, abandonment fails with `history-corrupt` (exit status 4), leaving the run open; repair history first. OS errors also cause exit status 4 (for example `PermissionError` or `OSError`); the result line has `runId: null` for these history failures, including `history-corrupt`. See the `history-corrupt` entry in [ADOPTION.md](ADOPTION.md), section 11, for repair guidance. A corrupt anchor file alone does not prevent abandonment.
@@ -91,7 +91,7 @@ Expected: the run reaches `closed`, and the next audit can start. A successful a
 Outside Claude Code the engine needs the Codex backend or a set-up agy (see [ADOPTION.md](ADOPTION.md), section 7). Name the backend so that the choice does not depend on what is installed: without `--backend` the engine takes the first usable of Codex and agy. From a shell or a scheduler:
 
 ```sh
-python3 ~/.claude/skills/docaudit/skills/audit/engine audit --profile standard --backend codex --repo-root /path/to/repo
+python3 -B ~/.claude/skills/docaudit/skills/audit/engine audit --profile standard --backend codex --repo-root /path/to/repo
 ```
 
 The engine's `audit` command also accepts the positional profile, for example `audit standard --backend codex --repo-root /path/to/repo`, with the same matching and automatic-selection rules as the skill.
@@ -109,7 +109,7 @@ Expected: the same outcomes as an interactive run. The session must be allowed t
 ## 10. Preview the audit scope
 
 ```text
-Run python3 ~/.claude/skills/docaudit/skills/audit/engine scope --repo-root . and show the JSON's changed and impacted documents and each document's provenance, including self and regression. Stop after the preview.
+Run python3 -B ~/.claude/skills/docaudit/skills/audit/engine scope --repo-root . and show the JSON's changed and impacted documents and each document's provenance, including self and regression. Stop after the preview.
 ```
 
 `scope` accepts `--full`, `--profile focused|standard|extended`, and `--repo-root` with the same defaults as `audit`, and uses the same configuration, anchor, history, and profile selection. For profiles, `scope` accepts only `--profile`, not a positional argument. It prints one JSON object in the `scope.json` structure. It opens no run, takes no lease or mutex, creates or changes no repository, state, or report files or directories, invokes no model or external backend CLI, and performs no worktree integrity check. Exit status 0 means the preview was calculated; 3 means refusal with the pre-run refusal JSON and `reason`. No run records or report are created.
