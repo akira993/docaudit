@@ -24,7 +24,7 @@ Before upgrading to 2.0.0, use the earlier engine to finish every open run (a `.
 The plugin is installed as a "skills-dir" plugin: the tracked files of the release tag are placed under `~/.claude/skills/docaudit/`. If that directory already exists it is moved aside first, to `~/.claude/docaudit.before-2.4.1`, so that no files from another version remain. The backup must not stay under `~/.claude/skills/`: Claude Code loads every directory there as a plugin, and the backup carries the same plugin name, so it would be loaded instead of the new install. For the same reason the chain starts by checking that no `docaudit.*` entry exists under `~/.claude/skills/` (for example a backup made by the install procedure of an earlier release) and stops, before creating or changing anything, if one does or if that check cannot be completed; move every such entry out of `~/.claude/skills/` and run the chain again.
 
 ```sh
-SRC= TAR=; { [ ! -e ~/.claude/skills ] || [ "$(find ~/.claude/skills/ -maxdepth 1 -name 'docaudit.*' -print -quit && echo ok)" = ok ]; } \
+( unset -v SRC TAR || exit 1; { [ ! -e ~/.claude/skills ] || [ "$(find ~/.claude/skills/ -maxdepth 1 -name 'docaudit.*' -print -quit && echo ok)" = ok ]; } \
   && SRC=$(mktemp -d) && TAR=$(mktemp) \
   && git clone https://github.com/akira993/docaudit "$SRC" \
   && { [ ! -e ~/.claude/skills/docaudit ] \
@@ -34,10 +34,10 @@ SRC= TAR=; { [ ! -e ~/.claude/skills ] || [ "$(find ~/.claude/skills/ -maxdepth 
   && mkdir -p ~/.claude/skills/docaudit \
   && tar -x -f "$TAR" -C ~/.claude/skills/docaudit \
   && python3 -B ~/.claude/skills/docaudit/skills/audit/engine --version
-[ -z "${SRC:-}${TAR:-}" ] || rm -rf -- ${SRC:+"$SRC"} ${TAR:+"$TAR"}
+set -- "$?"; [ -z "${SRC:-}${TAR:-}" ] || rm -rf -- ${SRC:+"$SRC"} ${TAR:+"$TAR"} || exit 1; exit "$1" )
 ```
 
-The `--version` step at the end of the chain prints `2.4.1`. The chain stops at the first step that fails, and an existing install is never overwritten in place. If it stops after the backup was made, `~/.claude/skills/docaudit` is either absent or holds an unverified copy: if it exists, rename it to a name that does not exist yet (for example `~/.claude/docaudit.unverified-2.4.1`) or delete it; then move `~/.claude/docaudit.before-2.4.1` back to `~/.claude/skills/docaudit`. If the backup name already exists from an earlier attempt, rename that older backup first. The first line clears `SRC` and `TAR`, so the last line removes only the temporary clone and archive that the chain created, even if the chain stops early.
+The `--version` step at the end of the chain prints `2.4.1`. The chain stops at the first step that fails, and an existing install is never overwritten in place. If it stops after the backup was made, `~/.claude/skills/docaudit` is either absent or holds an unverified copy: if it exists, rename it to a name that does not exist yet (for example `~/.claude/docaudit.unverified-2.4.1`) or delete it; then move `~/.claude/docaudit.before-2.4.1` back to `~/.claude/skills/docaudit`. If the backup name already exists from an earlier attempt, rename that older backup first. The block runs in a subshell. The first line unsets `SRC` and `TAR` and stops before creating anything if either variable cannot be unset. The last line removes only the temporary clone and archive created by the chain, even if the chain stops early. The block returns the chain's exit status unless cleanup fails, in which case it returns 1.
 
 Start a new Claude Code session (or run `/reload-plugins`); `claude plugin list` then shows `docaudit@skills-dir` at version 2.4.1, and `/docaudit:audit`, `/docaudit:preflight`, and `/docaudit:update` are available.
 
